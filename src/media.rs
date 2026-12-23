@@ -304,7 +304,7 @@ impl Readers {
             }
         }
         self.open.retain(|(k, ..)| *k != key);
-        if self.open.len() >= 6 {
+        if self.open.len() >= 12 {
             let old = (0..self.open.len()).min_by_key(|&i| self.open[i].2).expect("not empty");
             self.open.swap_remove(old);
         }

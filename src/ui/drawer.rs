@@ -77,12 +77,13 @@ fn line(k: &Kit, key: String, face: &str, name: &str, small: Option<String>, lis
     row().key(key.clone()).w_full().h(48.0).pl(12.0).pr(6.0).gap(10.0).items_center().radius(10.0).fill(k.c.layer_02)
         .child(text(face.to_owned()).font(sized(k.ty.ui, 20.0, 26.0)).w(26.0)).child(names)
         .child(el().key(format!("{key}-hear")).size(34.0, 34.0).center().radius(17.0).hover(k.c.hover).cursor(Cursor::Pointer).role("button").label(format!("Listen to {name}")).help("Listen").focusable(true).child(icon(&icons::PLAY, 15.0).color(k.c.icon_base)).on_press(move |s: &mut Ed| listen(s)))
-        .child(el().key(format!("{key}-add")).size(34.0, 34.0).center().radius(17.0).fill(Color::srgb(PINK)).cursor(Cursor::Pointer).role("button").label(format!("Add {name}")).help("Add to the video").focusable(true).child(icon(&icons::PLUS, 17.0).color(Color::srgb(0xFF_FFFF))).on_press(move |s: &mut Ed| put(s)))
+        .child(el().key(format!("{key}-add")).size(34.0, 34.0).center().radius(17.0).fill(Color::srgb(ACCENT)).cursor(Cursor::Pointer).role("button").label(format!("Add {name}")).help("Add to the video").focusable(true).child(icon(&icons::PLUS, 17.0).color(Color::srgb(0xFF_FFFF))).on_press(move |s: &mut Ed| put(s)))
 }
 
 fn sounds(k: &Kit, s: &Ed) -> El {
     let q = s.search.text.trim().to_owned();
     let mut c = col().w_full().gap(8.0).child(head(k, "Sounds and music"))
+        .child(button(k, &icons::MIC, "Record your voice", ButtonVariant::Submit).on_press(Ed::record).build(k).w_full().key("record"))
         .child(TextInput::new(&s.search).label("Find a sound").placeholder("Try laugh, whoosh or fail").leading_icon(&icons::SEARCH).width(Some(IN)).on_edit(|s: &mut Ed| &mut s.search).on_submit(|s: &mut Ed, _: &mut Tx| s.search_online()).build(k).key("search"));
     c = c.child(youtube(k, s, true));
     if q.is_empty() {
@@ -186,8 +187,8 @@ fn effects(k: &Kit, s: &Ed) -> El {
     let mut grid = row().w_full().flex_wrap().gap(8.0);
     let tile = |key: String, name: &'static str, label: &'static str, help: &'static str, on: bool, f: fn(&mut Ed, &'static str)| {
         col().key(format!("pick-{key}")).w(88.0).gap(4.0).cursor(Cursor::Pointer).role("button").label(label).help(help).a11y_selected(on).focusable(true).press_scale(0.96)
-            .child(thumb(s.samples.get(&key), 88.0, 88.0, k).border(if on { 3.0 } else { 0.0 }, Color::srgb(PINK)))
-            .child(text(label).font(k.ty.small).color(if on { Color::srgb(PINK) } else { k.c.text_base }).max_lines(2).w(88.0)).on_press(move |s: &mut Ed| f(s, name))
+            .child(el().size(88.0, 88.0).child(thumb(s.samples.get(&key), 88.0, 88.0, k)).child(el().absolute(0.0, 0.0).size(88.0, 88.0).radius(10.0).border(if on { 3.0 } else { 0.0 }, Color::srgb(PICKED)).inert()))
+            .child(text(label).font(k.ty.small).color(if on { Color::srgb(ACCENT_INK) } else { k.c.text_base }).max_lines(2).w(88.0)).on_press(move |s: &mut Ed| f(s, name))
     };
     match s.fx_tab {
         FxTab::Effects => for (n, help) in FX {
@@ -211,7 +212,7 @@ fn effects(k: &Kit, s: &Ed) -> El {
             for (n, help) in MOTIONS {
                 let on = moment.map_or_else(|| c.is_some_and(|c| c.motion == *n), |m| m.motion == *n);
                 let label = if n.is_empty() { "Still" } else { n };
-                list = list.child(col().key(format!("move-{label}")).w_full().px(14.0).py(9.0).radius(10.0).fill(if on { Color::srgb(PINK).alpha(0.1) } else { k.c.layer_02 }).border(if on { 2.0 } else { 0.0 }, Color::srgb(PINK)).hover(k.c.hover).cursor(Cursor::Pointer).role("button").label(label).a11y_selected(on).focusable(true)
+                list = list.child(col().key(format!("move-{label}")).w_full().px(14.0).py(9.0).radius(10.0).fill(if on { Color::srgb(ACCENT).alpha(0.28) } else { k.c.layer_02 }).border(if on { 2.0 } else { 0.0 }, Color::srgb(ACCENT)).hover(k.c.hover).cursor(Cursor::Pointer).role("button").label(label).a11y_selected(on).focusable(true)
                     .child(text(label).font(sized(k.ty.ui_medium, 14.0, 20.0)).color(k.c.text_base)).child(text(*help).font(k.ty.small).color(k.c.text_muted))
                     .on_press(move |s: &mut Ed| if s.selected_moment().is_some() { s.moment(None, |m| m.motion = (*n).into()) } else { s.clip(None, false, |c| c.motion = (*n).into()) }));
             }

@@ -39,20 +39,21 @@ pub fn credits(p: &Project) -> String {
     v.join("\n")
 }
 
-/// The first encoder that really works on this computer: its own chip first, for speed.
-fn encoder() -> &'static str {
-    static E: OnceLock<&'static str> = OnceLock::new();
+/// Encoders to try, this computer's own chip first, for speed. A chip can pass a small test and
+/// still refuse a full size video, so [`export`] moves on to the next when one fails.
+fn encoders() -> &'static [&'static str] {
+    static E: OnceLock<Vec<&'static str>> = OnceLock::new();
     E.get_or_init(|| {
         let list: &[&str] = if cfg!(target_os = "macos") {
-            &["h264_videotoolbox", "libx264"]
+            &["h264_videotoolbox", "libopenh264", "libx264"]
         } else {
-            &["h264_nvenc", "h264_qsv", "h264_amf", "h264_mf", "libx264"]
+            &["h264_nvenc", "h264_qsv", "h264_amf", "h264_mf", "libopenh264", "libx264"]
         };
-        list.iter().copied().find(|e| {
+        list.iter().copied().filter(|e| {
             ffmpeg()
                 .args(["-f", "lavfi", "-i", "color=c=gray:s=640x360:r=30:d=0.2", "-pix_fmt", "yuv420p", "-c:v", e, "-f", "null", "-"])
-                .stdout(Stdio::null()).status().is_ok_and(|s| s.success())
-        }).unwrap_or("libx264")
+                .stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+        }).collect()
     })
 }
 
@@ -80,15 +81,41 @@ pub fn export(p: &Project, to: &Path, quality: Quality, stop: &AtomicBool, progr
     let bytes: Vec<u8> = sound.iter().flat_map(|s| s.to_le_bytes()).collect();
     std::fs::write(&wav, bytes).map_err(cant)?;
 
+    if !crate::media::have_ffmpeg() { return Err("The video tools (FFmpeg) are missing.".into()); }
+    let mut last = "This computer can't make videos. Please install the app again.".to_owned();
+    for enc in encoders() {
+        match make(p, (w, h), quality, enc, &part, &wav, stop, &progress) {
+            Ok(()) => {
+                std::fs::rename(&part, to).map_err(cant)?;
+                progress(1.0);
+                return Ok(());
+            }
+            Err(Stop::Now(e)) => return Err(e),
+            Err(Stop::Encoder(e)) => last = e,
+        }
+    }
+    Err(last)
+}
+
+/// Why making the file ended early.
+enum Stop {
+    /// Nothing else will help.
+    Now(String),
+    /// Another encoder may manage.
+    Encoder(String),
+}
+
+#[allow(clippy::too_many_arguments)]
+fn make(p: &Project, (w, h): (u32, u32), quality: Quality, enc: &str, part: &Path, wav: &Path, stop: &AtomicBool, progress: &impl Fn(f32)) -> Result<(), Stop> {
     let rate = match (quality, p.shape) { (Quality::Best, _) => "12M", (Quality::Small, _) => "4M" };
     let mut c = ffmpeg();
     c.args(["-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", &format!("{w}x{h}"), "-r", &FPS.to_string(), "-i", "-"])
-        .args(["-f", "f32le", "-ar", &RATE.to_string(), "-ac", "2", "-i"]).arg(&wav)
-        .args(["-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "-c:v", encoder(), "-b:v", rate, "-maxrate", rate, "-bufsize", "24M", "-g", "60"])
+        .args(["-f", "f32le", "-ar", &RATE.to_string(), "-ac", "2", "-i"]).arg(wav)
+        .args(["-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "-c:v", enc, "-b:v", rate, "-maxrate", rate, "-bufsize", "24M", "-g", "60"])
         .args(["-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709"])
-        .args(["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-f", "mp4"]).arg(&part)
+        .args(["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-f", "mp4"]).arg(part)
         .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
-    let mut child = c.spawn().map_err(|_| "The video tools (FFmpeg) are missing.".to_owned())?;
+    let mut child = c.spawn().map_err(|_| Stop::Now("The video tools (FFmpeg) are missing.".into()))?;
     let mut pipe = child.stdin.take().expect("piped");
     let mut err = child.stderr.take().expect("piped");
     let words = std::thread::spawn(move || { let mut s = String::new(); let _ = err.read_to_string(&mut s); s });
@@ -115,20 +142,18 @@ pub fn export(p: &Project, to: &Path, quality: Quality, stop: &AtomicBool, progr
     if stop.load(Ordering::Relaxed) {
         let _ = child.kill();
         let _ = child.wait();
-        return Err("Stopped.".into());
+        return Err(Stop::Now("Stopped.".into()));
     }
     let ok = child.wait().is_ok_and(|s| s.success());
     let words = words.join().unwrap_or_default();
     if !ok || sent != frames {
-        return Err(if words.contains("No space left") { "The disk is full. Free some space and try again.".into() } else { format!("Something went wrong making the video. {}", words.lines().next().unwrap_or("")) });
+        return Err(if words.contains("No space left") { Stop::Now("The disk is full. Free some space and try again.".into()) } else { Stop::Encoder(format!("Something went wrong making the video. {}", words.lines().next().unwrap_or(""))) });
     }
     // Look at what was made before calling it done.
-    let info = probe(&part)?;
+    let info = probe(part).map_err(Stop::Encoder)?;
     if (info.width, info.height) != (w, h) || (info.len - p.len()).abs() > 0.25 {
-        return Err("The finished video didn't pass its check. Please try again.".into());
+        return Err(Stop::Encoder("The finished video didn't pass its check. Please try again.".into()));
     }
-    std::fs::rename(&part, to).map_err(cant)?;
-    progress(1.0);
     Ok(())
 }
 

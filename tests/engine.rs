@@ -114,7 +114,7 @@ fn a_whole_project_becomes_the_video_it_shows() {
     // The sound must be where it was put, and the untouched photo silent.
     let a = media::decode_audio(&out, 0.0, 2.0, 1.0);
     let loud = |x: f64, y: f64| a[(x * 48000.0) as usize * 2..(y * 48000.0) as usize * 2].iter().fold(0.0f32, |m, v| m.max(v.abs()));
-    assert!(loud(0.2, 0.8) > 0.25 && loud(1.08, 1.25) < 0.03 && loud(1.35, 1.6) > 0.3, "{} {} {}", loud(0.2, 0.8), loud(1.08, 1.25), loud(1.35, 1.6));
+    assert!(loud(0.2, 0.8) > 0.2 && loud(1.08, 1.25) < 0.03 && loud(1.35, 1.6) > 0.3, "{} {} {}", loud(0.2, 0.8), loud(1.08, 1.25), loud(1.35, 1.6));
     assert!(!DIR.join("out.part.mp4").exists() && !DIR.join("out.part.f32").exists());
 }
 

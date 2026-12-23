@@ -2,14 +2,16 @@
 //! calls these methods, so all of it can be tested without a window.
 
 use crate::audio::{self, Samples};
+use crate::cutout;
 use crate::export::{self, Quality};
 use crate::media::{self, Frame};
 use crate::online::{self, Found};
 use crate::preview::Player;
 use crate::project::*;
+use crate::record::{Step, Take};
 use crate::render::{color, fx, transition};
 use crate::youtube;
-use rune::{Pixels, TextEdit, Waker};
+use rune::{Pixels, TextEdit, Tx, Waker};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -45,6 +47,9 @@ pub enum Done {
     Frozen { clip: u64, at: f64, result: Result<PathBuf, String> },
     Captions(String, Vec<(f64, f64)>),
     Exported(Result<PathBuf, String>),
+    /// People found in a file, for everything on the timeline that uses it.
+    Cut { no: u64, id: u64, of: PathBuf, result: Result<Mask, String> },
+    Behind(u64, PathBuf, Result<media::Info, String>),
     Tube(u64, Result<youtube::Video, String>),
     Tubed { no: u64, video: youtube::Video, sound: bool, result: Result<(PathBuf, media::Info), String> },
 }
@@ -61,6 +66,14 @@ pub struct Tube {
     pub working: Option<&'static str>,
     stop: Arc<AtomicBool>,
     no: u64,
+}
+
+/// Background removal that is running now.
+pub struct Cutting {
+    pub id: u64,
+    no: u64,
+    progress: Arc<AtomicU32>,
+    stop: Arc<AtomicBool>,
 }
 
 pub struct Recent {
@@ -106,6 +119,14 @@ pub struct Ed {
     pub samples: HashMap<String, Pixels>,
     samples_of: Option<PathBuf>,
     pub recents: Vec<Recent>,
+    /// How many saved videos the first screen lists, and how many there are.
+    pub listed: usize,
+    pub saved: usize,
+    /// The saved video somebody asked to delete, until they say yes or no.
+    pub deleting: Option<(PathBuf, String)>,
+    pub take: Option<Take>,
+    pub cutting: Option<Cutting>,
+    cut_no: u64,
     pub drag: Option<Drag>,
     pub drop_over: bool,
     pub note: Option<(String, bool)>,
@@ -138,6 +159,10 @@ pub struct Ed {
 
 #[derive(Clone)]
 enum Copied { Clip(Box<Clip>), Words(Words), Sound(Sound), Moment(Moment), Overlay(Overlay) }
+
+/// Saved videos shown at a time.
+const PAGE: usize = 12;
+pub const BIN: &str = if cfg!(windows) { "Recycle Bin" } else { "Trash" };
 
 /// Where projects live on each system.
 pub fn data_dir() -> PathBuf {
@@ -195,7 +220,7 @@ impl Ed {
             search_no: 0, fetching: HashSet::new(),
             tube: Tube { open: false, link: TextEdit::new(""), from: TextEdit::new(""), to: TextEdit::new(""), video: None, error: None, working: None, stop: Arc::default(), no: 0 },
             strips: HashMap::new(), bars: HashMap::new(), samples: HashMap::new(), samples_of: None,
-            recents: Vec::new(), drag: None, drop_over: false, note: None, note_until: 0.0, clock: 0.0, saving: None, quality: Quality::Best,
+            recents: Vec::new(), listed: PAGE, saved: 0, deleting: None, take: None, cutting: None, cut_no: 0, drag: None, drop_over: false, note: None, note_until: 0.0, clock: 0.0, saving: None, quality: Quality::Best,
             progress: Arc::default(), stop: Arc::default(), busy: 0, freesound: String::new(), dirty_since: None, seen_time: 0.0,
             follow: true, view_x: 0.0, view_w: 900.0, tx, rx, waker: Arc::default(), data, cut_buffer: None,
             stage: [560.0, 420.0], grab: (0.5, 0.5), trim_from: (0.0, 0.0), item_from: (0.0, 0.0), item_moved: false,
@@ -244,13 +269,17 @@ impl Ed {
         if (t - self.seen_time).abs() > 1e-6 { self.seen_time = t; changed = true; }
         if self.note.is_some() && now > self.note_until { self.note = None; changed = true; }
         if self.dirty_since.is_some_and(|d| now - d > 1.0) { self.save(); }
+        changed |= self.follow_take();
+        changed |= self.follow_cutting();
         changed || self.saving == Some(Saving::Working)
     }
 
     /// Whether frames are needed even if nobody touches anything.
     pub fn restless(&self) -> bool {
-        self.player.playing() || self.saving == Some(Saving::Working) || self.note.is_some() || self.dirty_since.is_some() || self.player.trying()
+        self.player.playing() || self.saving == Some(Saving::Working) || self.note.is_some() || self.dirty_since.is_some() || self.player.trying() || self.take.is_some() || self.cutting.is_some()
     }
+
+    pub fn now(&self) -> f64 { self.clock }
 
     pub fn say(&mut self, words: impl Into<String>) { self.note = Some((words.into(), false)); self.note_until = self.clock + 5.0; }
     pub fn warn(&mut self, words: impl Into<String>) { self.note = Some((words.into(), true)); self.note_until = self.clock + 9.0; }
@@ -262,12 +291,30 @@ impl Ed {
             .map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json"))
             .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p))).collect();
         files.sort_by_key(|f| std::cmp::Reverse(f.0));
-        self.recents = files.into_iter().take(12).filter_map(|(_, path)| {
+        self.saved = files.len();
+        self.recents = files.into_iter().take(self.listed).filter_map(|(_, path)| {
             let p = Project::load(&path).ok()?;
             Some(Recent { name: p.name.clone(), shape: p.shape, len: p.len(), cover: p.clips.first().map(|c| c.path.clone()), path })
         }).collect();
         let covers: Vec<_> = self.recents.iter().filter_map(|r| r.cover.clone()).filter(|c| c.is_file()).collect();
         for c in covers { self.want_strip(&c); }
+    }
+
+    pub fn list_more(&mut self) { self.listed += PAGE; self.read_recents(); }
+
+    /// Move a saved video to the Trash (the Recycle Bin on Windows), where it can still be got
+    /// back. The clips it was made from are never touched.
+    pub fn delete_project(&mut self, tx: &mut Tx) {
+        let Some((path, name)) = self.deleting.take() else { return };
+        let gone = path.clone();
+        let asked = tx.trash_paths([path], move |s: &mut Ed, r, _: &mut Tx| match r {
+            Ok(()) => {
+                // It may still be the one in memory, and saving that would bring it back.
+                if s.file == gone { s.file = PathBuf::new(); s.dirty_since = None; }
+                s.read_recents(); s.say(format!("\"{name}\" is in the {BIN}. Your videos and photos are still where they were.")); }
+            Err(_) => { s.read_recents(); s.warn(format!("\"{name}\" couldn't be deleted. Try again in a moment.")); }
+        });
+        if asked.is_err() { self.warn("That video couldn't be deleted."); }
     }
 
     pub fn create(&mut self, shape: Shape) {
@@ -289,6 +336,10 @@ impl Ed {
         }
     }
     fn enter(&mut self) {
+        // Results kept beside the projects may have been cleared away. They are made again.
+        let gone = |m: &mut Option<Mask>| if let Some(m) = m && !m.path.is_file() { *m = Mask::default(); };
+        for c in &mut self.project.clips { gone(&mut c.cut); }
+        for o in &mut self.project.overlays { gone(&mut o.cut); }
         self.home = false;
         self.history = History::default();
         self.sel = None;
@@ -302,6 +353,8 @@ impl Ed {
         self.want_styles();
     }
     pub fn go_home(&mut self) {
+        self.drop_take();
+        self.stop_cutting();
         self.save();
         self.player.pause();
         self.home = true;
@@ -831,7 +884,7 @@ impl Ed {
     fn want_styles(&mut self) {
         if self.samples.contains_key("style:Bold") { return; }
         for st in crate::render::text::STYLES {
-            let mut f = crate::render::paint(270, 124, |x, y| { let k = (x + y) as f32 / 394.0; [92.0 + 60.0 * k, 78.0 + 20.0 * k, 128.0 - 20.0 * k] });
+            let mut f = crate::render::paint(270, 124, |x, y| { let k = (x + y) as f32 / 394.0; [74.0 + 34.0 * k, 80.0 + 34.0 * k, 92.0 + 34.0 * k] });
             let w = Words { text: "Hello".into(), style: st.name.into(), anim: String::new(), x: 0.5, y: 0.5, size: 4.2, len: 9.0, ..Default::default() };
             crate::render::text::Letters::default().draw(&mut f, &w, 1.0);
             self.samples.insert(format!("style:{}", st.name), Pixels::from_rgba(270, 124, f.data));
@@ -901,7 +954,7 @@ impl Ed {
                         p.split(at);
                         let i = p.clip_at(at).map_or(0, |(i, into)| if into > 0.05 { i + 1 } else { i });
                         let id = p.fresh_id();
-                        let still = Clip { id, origin: id, path, media: Media::Photo, has_audio: false, hdr: false, source_len: 1.5, from: 0.0, to: 1.5, speed: 1.0, motion: "Punch in".into(), transition: String::new(), ..c };
+                        let still = Clip { id, origin: id, path, media: Media::Photo, has_audio: false, hdr: false, source_len: 1.5, from: 0.0, to: 1.5, speed: 1.0, motion: "Punch in".into(), transition: String::new(), cut: c.cut.as_ref().map(|_| Mask::default()), ..c };
                         p.edit_clips(|p| p.clips.insert(i, still));
                         id
                     });
@@ -936,6 +989,27 @@ impl Ed {
                         self.say("Clip added at the end. Drag it where you want it.");
                     }
                 }
+            },
+            Done::Cut { no, id, of, result } => {
+                if self.cutting.as_ref().is_none_or(|c| c.no != no) { return; }
+                self.cutting = None;
+                match result {
+                    Ok(m) => {
+                        // Not an edit of its own: undo goes straight back to before it was asked for.
+                        let p = &mut self.project;
+                        for cut in p.clips.iter_mut().filter(|c| c.path == of).map(|c| &mut c.cut).chain(p.overlays.iter_mut().filter(|o| o.path == of).map(|o| &mut o.cut)).filter(|c| c.is_some()) { *cut = Some(m.clone()); }
+                        self.changed();
+                    }
+                    Err(e) => {
+                        self.keep_background(id);
+                        if e != cutout::STOPPED { self.warn(e); }
+                    }
+                }
+            }
+            Done::Behind(id, path, r) => match r {
+                Ok(i) if i.media == Some(Media::Photo) => self.edit(None, |p| if let Some(c) = p.clips.iter_mut().find(|c| c.id == id) { c.behind = Behind::Photo { path, width: i.width, height: i.height }; }),
+                Ok(_) => self.warn("Choose a photo to go behind."),
+                Err(e) => self.warn(e),
             },
             Done::Exported(r) => self.saving = Some(match r { Ok(p) => Saving::Done(p), Err(e) if e == "Stopped." => { self.saving = None; return }, Err(e) => Saving::Failed(e) }),
         }
@@ -975,10 +1049,138 @@ impl Ed {
         self.say("Captions added where you talk. Drag any that need to move.");
     }
 
+    // ---- taking away the background ----
+
+    /// Ask for it, or put the background back.
+    pub fn cut_out(&mut self) {
+        let Some((kind, id)) = self.sel else { return };
+        let on = match kind { Kind::Clip => self.selected_clip().is_some_and(|c| c.cut.is_some()), Kind::Overlay => self.selected_overlay().is_some_and(|o| o.cut.is_some()), _ => return };
+        if on {
+            if self.cutting.as_ref().is_some_and(|c| c.id == id) { self.stop_cutting(); }
+            self.keep_background(id);
+            return;
+        }
+        self.edit(None, |p| {
+            for c in p.clips.iter_mut().filter(|c| c.id == id) { c.cut = Some(Mask::default()); }
+            for o in p.overlays.iter_mut().filter(|o| o.id == id) { o.cut = Some(Mask::default()); o.green = false; }
+        });
+    }
+    fn keep_background(&mut self, id: u64) {
+        self.edit(None, |p| {
+            for c in p.clips.iter_mut().filter(|c| c.id == id) { c.cut = None; }
+            for o in p.overlays.iter_mut().filter(|o| o.id == id) { o.cut = None; }
+        });
+    }
+    fn stop_cutting(&mut self) {
+        if let Some(c) = self.cutting.take() { c.stop.store(true, Ordering::Relaxed); }
+    }
+    pub fn behind(&mut self, b: Behind) { self.clip(None, false, |c| c.behind = b); }
+    pub fn behind_photo(&mut self, path: PathBuf) {
+        let Some((Kind::Clip, id)) = self.sel else { return };
+        self.job(move || { let i = media::probe(&path); Done::Behind(id, path, i) });
+    }
+    /// How far along it is for this clip, 0 to 1. Nothing when it isn't waiting.
+    pub fn cut_progress(&self, id: u64) -> Option<f32> {
+        if let Some(c) = &self.cutting && c.id == id { return Some(c.progress.load(Ordering::Relaxed) as f32 / 1000.0); }
+        self.all_to_cut().any(|j| j.0 == id).then_some(0.0)
+    }
+    fn all_to_cut(&self) -> impl Iterator<Item = (u64, cutout::Job)> + '_ {
+        let clips = self.project.clips.iter().filter_map(|c| {
+            let m = c.cut.as_ref()?;
+            (!m.covers(c.media, c.from, c.to, c.source_len)).then(|| (c.id, cutout::Job { path: c.path.clone(), media: c.media, hdr: c.hdr, width: c.width, height: c.height, turn: c.turn, source_len: c.source_len, from: c.from, to: c.to }))
+        });
+        let tops = self.project.overlays.iter().filter_map(|o| {
+            let m = o.cut.as_ref()?;
+            let to = if o.source_len > 0.0 { o.len.min(o.source_len) } else { o.len };
+            (!m.covers(o.media, 0.0, to, o.source_len)).then(|| (o.id, cutout::Job { path: o.path.clone(), media: o.media, hdr: o.hdr, width: o.width, height: o.height, turn: 0, source_len: o.source_len, from: 0.0, to }))
+        });
+        clips.chain(tops)
+    }
+    fn to_cut(&self) -> Option<(u64, cutout::Job)> { self.all_to_cut().next() }
+
+    /// Start the next clip that needs it, one at a time. Trimming a clip outwards asks again.
+    fn follow_cutting(&mut self) -> bool {
+        if self.cutting.is_some() { return true; }
+        // Wait for a drag to finish.
+        if self.home || self.dirty_since.is_some() { return false; }
+        let Some((id, job)) = self.to_cut() else { return false };
+        self.cut_no += 1;
+        let (no, progress, stop) = (self.cut_no, Arc::new(AtomicU32::new(0)), Arc::new(AtomicBool::new(false)));
+        self.cutting = Some(Cutting { id, no, progress: progress.clone(), stop: stop.clone() });
+        let folder = self.data.join("cutouts");
+        self.job(move || Done::Cut { no, id, of: job.path.clone(), result: cutout::prepare(&job, &folder, &stop, |v| progress.store((v * 1000.0) as u32, Ordering::Relaxed)) });
+        true
+    }
+
+    // ---- recording a voice ----
+
+    pub fn record(&mut self) {
+        if self.take.is_some() || self.need_video() { return; }
+        self.player.pause();
+        self.player.try_sound(None);
+        self.select(None);
+        if self.player.time() > self.project.len() - 0.5 { self.seek(0.0); }
+        match Take::new(&self.data.join("voice"), self.player.time()) {
+            Ok(t) => { t.mic.start(); self.take = Some(t); }
+            Err(_) => self.warn("The recording couldn't be saved. Is the disk full?"),
+        }
+    }
+    /// The microphone opens first, then 3, 2, 1, then the video moves. So nothing said is missed.
+    fn follow_take(&mut self) -> bool {
+        let (now, playing) = (self.clock, self.player.playing());
+        let Some(t) = &mut self.take else { return false };
+        if let Some(why) = t.trouble() { self.drop_take(); self.warn(why); return true; }
+        match t.step {
+            Step::Opening => if t.mic.is_recording() { t.step = Step::Ready { until: now + crate::record::COUNT }; },
+            Step::Ready { until } => if now >= until {
+                t.step = Step::Talking;
+                t.lead = t.mic.elapsed();
+                self.follow = true;
+                // Silent, so the microphone hears only the person.
+                self.player.mute(true);
+                self.player.play();
+            },
+            // The video ended, or the microphone was pulled out: keep what there is.
+            Step::Talking => if !playing || !t.mic.is_recording() { self.end_take(); },
+        }
+        true
+    }
+    pub fn end_take(&mut self) {
+        let Some(t) = self.take.take() else { return };
+        self.player.pause();
+        self.player.mute(false);
+        if t.step != Step::Talking { let _ = t.mic.cancel(); return; }
+        let made = match t.mic.stop() {
+            Ok(r) => r,
+            Err(_) => { self.warn("The recording couldn't be saved. Is the disk full?"); return; }
+        };
+        let len = (made.duration - t.lead).min(self.project.len() - t.start);
+        if len < 0.3 { let _ = std::fs::remove_file(&made.path); self.say("That was too short to keep. Press Record to try again."); return; }
+        let name = made.path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let source = made.path.to_string_lossy().into_owned();
+        let id = self.edit(None, |p| {
+            let id = p.fresh_id();
+            p.sounds.push(Sound { id, name, source, kind: SoundKind::Voice, start: t.start, len, source_len: made.duration, from: t.lead, volume: 1.0, ..Default::default() });
+            id
+        });
+        self.select(Some((Kind::Sound, id)));
+        self.seek(t.start);
+        self.say("Your voice is in. Press Play to hear it, or Delete to try again.");
+    }
+    /// Stop and throw it away.
+    pub fn drop_take(&mut self) {
+        let Some(t) = self.take.take() else { return };
+        self.player.pause();
+        self.player.mute(false);
+        let _ = t.mic.cancel();
+        self.seek(t.start);
+    }
+
     // ---- saving the video ----
 
     pub fn start_save(&mut self) {
         if self.need_video() { return; }
+        if self.cutting.is_some() || self.to_cut().is_some() { self.say("The background is still being removed. Save when it has finished."); return; }
         self.player.pause();
         self.saving = Some(Saving::Choosing);
     }

@@ -59,6 +59,34 @@ pub enum Media {
     Photo,
 }
 
+/// Where the people are in a clip, as a black and white video made by `cutout`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mask {
+    /// Empty until it has been made.
+    pub path: PathBuf,
+    /// The part of the source it covers, in source seconds.
+    pub from: f64,
+    pub to: f64,
+}
+
+impl Mask {
+    pub fn covers(&self, media: Media, from: f64, to: f64, source_len: f64) -> bool {
+        !self.path.as_os_str().is_empty() && (media == Media::Photo || (self.from <= from + FRAME && self.to >= to.min(source_len) - FRAME))
+    }
+    pub fn ready(&self) -> bool { !self.path.as_os_str().is_empty() }
+}
+
+/// What to show behind the people.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Behind {
+    /// The same place, out of focus.
+    #[default]
+    Blur,
+    Colour([u8; 3]),
+    Photo { path: PathBuf, width: u32, height: u32 },
+}
+
 /// A named choice from one of the effect lists; the empty string is "none".
 pub type Name = String;
 
@@ -98,6 +126,9 @@ pub struct Clip {
     pub warmth: f32,
     /// Credit the maker asked for, shown when exporting.
     pub credit: String,
+    /// Set when the background is taken away.
+    pub cut: Option<Mask>,
+    pub behind: Behind,
 }
 
 impl Default for Clip {
@@ -129,6 +160,8 @@ impl Default for Clip {
             colour: 0.0,
             warmth: 0.0,
             credit: String::new(),
+            cut: None,
+            behind: Behind::Blur,
         }
     }
 }
@@ -261,6 +294,8 @@ pub struct Overlay {
     pub round: bool,
     /// Remove a green background.
     pub green: bool,
+    /// Set when only the people are kept.
+    pub cut: Option<Mask>,
 }
 
 impl Default for Overlay {
@@ -280,6 +315,7 @@ impl Default for Overlay {
             scale: 0.5,
             round: false,
             green: false,
+            cut: None,
         }
     }
 }

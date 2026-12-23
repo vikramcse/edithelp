@@ -29,6 +29,8 @@ struct Shared {
     wake: Condvar,
     asleep: Mutex<()>,
     closed: AtomicBool,
+    /// Play without being heard, while a voice is recorded.
+    muted: AtomicBool,
     boxes: Mutex<Vec<(u64, [f32; 4])>>,
     mixing: AtomicBool,
 }
@@ -130,6 +132,7 @@ impl Player {
     pub fn try_sound(&self, s: Option<Samples>) {
         *lock(&self.shared.trying) = s.map(|s| (s, 0));
     }
+    pub fn mute(&self, on: bool) { self.shared.muted.store(on, Ordering::Relaxed); }
     pub fn trying(&self) -> bool {
         lock(&self.shared.trying).is_some()
     }
@@ -162,7 +165,7 @@ impl Shared {
             let at = self.at.load(Ordering::Relaxed);
             let end = self.looped_end.load(Ordering::Relaxed);
             // Never wait here: a moment of silence is better than a stutter.
-            if let Ok(s) = self.sound.try_lock() {
+            if !self.muted.load(Ordering::Relaxed) && let Ok(s) = self.sound.try_lock() {
                 let from = at as usize * 2;
                 if let Some(src) = s.get(from..) {
                     let k = src.len().min(out.len());
@@ -252,6 +255,21 @@ mod tests {
         assert!((p.time() - 0.05).abs() < 1e-6 && !p.playing());
         p.play();
         assert_eq!(p.time(), 0.0, "playing again starts over");
+    }
+
+    #[test]
+    fn a_muted_video_still_moves() {
+        let p = Player::new(false);
+        *lock(&p.shared.sound) = Arc::new(vec![0.5; 9600]);
+        p.shared.looped_end.store(4800, Ordering::Relaxed);
+        p.mute(true);
+        p.play();
+        let mut out = vec![0.0; 960];
+        p.shared.fill(&mut out);
+        assert!(out.iter().all(|v| *v == 0.0) && p.time() > 0.0);
+        p.mute(false);
+        p.shared.fill(&mut out);
+        assert!(out.iter().all(|v| *v == 0.5));
     }
 
     #[test]

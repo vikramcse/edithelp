@@ -3,41 +3,20 @@
 mod drawer;
 mod icons;
 mod inspector;
+pub mod theme;
 mod timeline;
 
 use crate::app::*;
+pub use theme::kit;
+use theme::*;
 use crate::export::{self, Quality};
 use crate::project::*;
+use crate::record::{Step, Take};
 use rune::{Color, Cursor, Cx, Drag, El, FileDialogOptions, Icon, Key, KeyEvent, Phase, Pixels, TextStyle, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, PaletteSeed, Progress, SegmentedControl, TextInput};
+use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, Progress, SegmentedControl, TextInput};
 use std::path::PathBuf;
 
-pub const PINK: u32 = 0xD9_2D6B;
-pub const CLIP: u32 = 0x5B_4BC4;
-pub const WORDS: u32 = 0xC4_7A00;
-pub const SOUND: u32 = 0x0B_7F78;
-pub const MUSIC: u32 = 0x2F_6FD0;
-pub const MOMENT: u32 = 0xD9_2D6B;
-pub const OVERLAY: u32 = 0x7A_3FB8;
-
 pub const MEDIA: &[&str] = &["mp4", "mov", "m4v", "mkv", "webm", "avi", "3gp", "mts", "jpg", "jpeg", "png", "heic", "heif", "webp", "gif", "bmp", "mp3", "m4a", "wav", "aac", "ogg", "flac", "opus", "aiff"];
-
-pub fn kit() -> Kit {
-    let mut k = Kit::from_palette(PaletteSeed { bg: Color::srgb(0xFF_FFFF), fg: Color::srgb(0x22_1E33), accent: Color::srgb(PINK) });
-    let c = &mut k.c;
-    // White panels on a pale grey page, so the video and the pink buttons are what stand out.
-    c.page = Color::srgb(0xF1_F0F5);
-    c.layer_01 = Color::srgb(0xFF_FFFF);
-    c.layer_02 = Color::srgb(0xF4_F3F8);
-    c.layer_03 = Color::srgb(0xE6_E4EE);
-    c.bg_icon_button_contrast = Color::srgb(PINK);
-    c.submit_highlight = Color::srgb(0xE2_3F7A);
-    c.submit_hover = Color::srgb(0xC4_225D);
-    c.submit_fg = Color::srgb(0xFF_FFFF);
-    c.submit_icon = Color::srgb(0xFF_FFFF);
-    c.bg_contrast = Color::srgb(PINK);
-    k
-}
 
 /// A text style at another size and line height.
 pub(crate) fn sized(t: TextStyle, size: f32, line: f32) -> TextStyle { TextStyle { size, line_height: line, ..t } }
@@ -77,8 +56,10 @@ pub fn view(s: &Ed, cx: &mut Cx<Ed>) -> El {
     let _ = cx;
     let body = if s.home { home(&k, s) } else { editor(&k, s) };
     if let Some(v) = &s.saving { saving(&k, s, v, &mut layer); }
+    if let Some(t) = &s.take { recording(&k, s, t, &mut layer); }
+    if let Some((_, name)) = &s.deleting { deleting(&k, name, &mut layer); }
     if let Some((words, bad)) = &s.note {
-        let (ink, back) = if *bad { (Color::srgb(0xFF_FFFF), Color::srgb(0xB3_2034)) } else { (Color::srgb(0xFF_FFFF), Color::srgb(0x2B_2540)) };
+        let (ink, back) = if *bad { (c(WHITE), c(BAD)) } else { (c(WHITE), c(NOTE)) };
         layer.push(row().key("note").absolute(0.0, 0.0).w_full().h_full().justify_center().items_end().pb(286.0).child(
             row().key("note-card").role("status").label(words.clone()).max_w(620.0).px(18.0).py(12.0).radius(12.0).fill(back).shadow(6.0, 24.0, Color::srgb(0).alpha(0.25))
                 .child(text(words.clone()).font(sized(k.ty.ui_medium, 14.0, 20.0)).color(ink).wrap())));
@@ -93,7 +74,7 @@ fn home(k: &Kit, s: &Ed) -> El {
         col().key(format!("new-{what}")).w(236.0).h(248.0).radius(18.0).fill(k.c.layer_01).border(1.0, k.c.border_muted).hover_fill(k.c.layer_02).items_center().justify_center().gap(6.0)
             .cursor(Cursor::Pointer).role("button").label(format!("New {what}")).focusable(true).press_scale(0.98)
             .on_press(move |s: &mut Ed| s.create(shape))
-            .child(el().h(128.0).center().child(el().size(w, h).radius(9.0).fill(Color::srgb(PINK).alpha(0.1)).border(2.0, Color::srgb(PINK)).center().child(icon(&icons::PLUS, 26.0).color(Color::srgb(PINK)))))
+            .child(el().h(128.0).center().child(el().size(w, h).radius(9.0).fill(c(ACCENT).alpha(0.2)).border(2.0, c(ACCENT)).center().child(icon(&icons::PLUS, 26.0).color(c(ACCENT_INK)))))
             .child(text(what).font(big(k, 18.0)).color(k.c.text_base))
             .child(text(where_).font(k.ty.ui).color(k.c.text_muted))
     };
@@ -103,9 +84,12 @@ fn home(k: &Kit, s: &Ed) -> El {
         let pic = r.cover.as_ref().and_then(|c| s.strips.get(c)).and_then(|v| v.first());
         let mut cover = el().w_full().h(112.0).radius(12.0).fill(k.c.layer_03).center();
         cover = match pic { Some(p) => cover.pixels_fit(p, rune::SurfaceFit::Fill).clip_rounded(12.0), None => cover.child(icon(&icons::ADD, 26.0).color(k.c.icon_faint)) };
-        recent = recent.child(col().key(format!("recent-{i}")).w(178.0).gap(8.0).cursor(Cursor::Pointer).role("button").label(format!("Open {}", r.name)).focusable(true).press_scale(0.98)
+        let (gone, name) = (r.path.clone(), r.name.clone());
+        let bin = el().key(format!("delete-{i}")).absolute(138.0, 8.0).size(32.0, 32.0).center().radius(8.0).fill(c(0).alpha(0.62)).hover_fill(c(BAD)).cursor(Cursor::Pointer).role("button").label(format!("Delete {}", r.name)).help("Delete").focusable(true)
+            .child(icon(&icons::TRASH, 18.0).color(c(WHITE))).on_press(move |s: &mut Ed| s.deleting = Some((gone.clone(), name.clone())));
+        recent = recent.child(el().w(178.0).child(col().key(format!("recent-{i}")).w(178.0).gap(8.0).cursor(Cursor::Pointer).role("button").label(format!("Open {}", r.name)).focusable(true).press_scale(0.98)
             .on_press(move |s: &mut Ed| s.open(&path)).child(cover)
-            .child(col().gap(1.0).child(text(r.name.clone()).font(sized(k.ty.ui_medium, 14.0, 20.0)).color(k.c.text_base).max_lines(1).w(178.0)).child(text(format!("{} · {}", clock(r.len), r.shape.label())).font(k.ty.small).color(k.c.text_muted))));
+            .child(col().gap(1.0).child(text(r.name.clone()).font(sized(k.ty.ui_medium, 14.0, 20.0)).color(k.c.text_base).max_lines(1).w(178.0)).child(text(format!("{} · {}", clock(r.len), r.shape.label())).font(k.ty.small).color(k.c.text_muted)))).child(bin));
     }
     let mut page = col().w_full().h_full().min_h(0.0).fill(k.c.page).scroll(rune::ScrollSpec::default()).items_center()
         .child(col().w(780.0).pt(64.0).pb(48.0).gap(28.0)
@@ -117,13 +101,24 @@ fn home(k: &Kit, s: &Ed) -> El {
                 .child(card(Shape::Wide, 150.0, 84.0, "YouTube video", "Wide, for YouTube and Facebook"))
                 .child(card(Shape::Square, 104.0, 104.0, "Square post", "Instagram and Facebook posts"))));
     if !s.recents.is_empty() {
-        page = page.child(col().w(780.0).pb(48.0).gap(16.0).child(text("Carry on with").font(big(k, 20.0)).color(k.c.text_base)).child(recent));
+        let mut list = col().w(780.0).pb(48.0).gap(16.0).child(text("Carry on with").font(big(k, 20.0)).color(k.c.text_base)).child(recent);
+        if s.saved > s.recents.len() { list = list.child(row().w_full().justify_center().child(Button::new("Show older videos").control_size(ControlSize::Large).variant(ButtonVariant::Outline).on_press(Ed::list_more).build(k).key("older"))); }
+        page = page.child(list);
     }
     if !crate::media::have_ffmpeg() {
         let how = if cfg!(windows) { "winget install ffmpeg" } else { "brew install ffmpeg" };
         page = page.child(el().w(780.0).padding(16.0).radius(12.0).fill(k.c.warning.bg).child(text(format!("The video tools (FFmpeg) aren't on this computer yet, so videos can't be opened. Install them with: {how}")).font(k.ty.ui).color(k.c.text_base).wrap()));
     }
     page
+}
+
+fn deleting(k: &Kit, name: &str, layer: &mut Vec<El>) {
+    Dialog::alert("deleting", format!("Delete \"{name}\"?")).open(true).width(460.0).fit().body_padded(true).on_close(|s: &mut Ed| s.deleting = None)
+        .child(text(format!("It goes to the {BIN}. The videos and photos you used stay on your computer.")).font(sized(k.ty.ui, 14.0, 21.0)).color(k.c.text_muted).wrap())
+        .footer(row().w_full().justify_end().gap(10.0)
+            .child(Button::new("Keep it").control_size(ControlSize::Large).variant(ButtonVariant::Outline).on_press(|s: &mut Ed| s.deleting = None).build(k).key("delete-no"))
+            .child(Button::new("Delete").control_size(ControlSize::Large).variant(ButtonVariant::Danger).on_press(|s: &mut Ed, tx: &mut Tx| s.delete_project(tx)).build(k).key("delete-yes")))
+        .build(k, layer);
 }
 
 // ---- editor ----
@@ -161,16 +156,16 @@ fn rail(k: &Kit, s: &Ed) -> El {
         (Tab::Add, &icons::ADD, "Add"), (Tab::Sounds, &icons::SOUND, "Sounds"), (Tab::Words, &icons::WORDS, "Words"),
         (Tab::Stickers, &icons::SMILE, "Stickers"), (Tab::Moments, &icons::BOLT, "Moments"), (Tab::Effects, &icons::WAND, "Effects"),
     ];
-    let mut c = col().key("rail").w(82.0).h_full().py(6.0).gap(4.0).items_center().fill(k.c.layer_01).border_sides([0.0, 1.0, 0.0, 0.0], k.c.border_muted).role("tablist");
+    let mut list = col().key("rail").w(82.0).h_full().py(6.0).gap(4.0).items_center().fill(k.c.layer_01).border_sides([0.0, 1.0, 0.0, 0.0], k.c.border_muted).role("tablist");
     for (t, i, name) in tabs {
         let on = s.tab == t;
-        let ink = if on { Color::srgb(PINK) } else { k.c.text_muted };
-        c = c.child(col().key(format!("tab-{name}")).size(70.0, 50.0).center().gap(3.0).radius(12.0).cursor(Cursor::Pointer).role("tab").label(name).a11y_selected(on).focusable(true)
-            .fill(if on { Color::srgb(PINK).alpha(0.1) } else { Color::srgb(0).alpha(0.0) }).hover(k.c.hover)
+        let ink = if on { c(ACCENT_INK) } else { k.c.text_muted };
+        list = list.child(col().key(format!("tab-{name}")).size(70.0, 50.0).center().gap(3.0).radius(12.0).cursor(Cursor::Pointer).role("tab").label(name).a11y_selected(on).focusable(true)
+            .fill(if on { c(ACCENT).alpha(0.28) } else { c(0).alpha(0.0) }).hover(k.c.hover)
             .child(icon(i, 23.0).color(ink)).child(text(name).font(sized(k.ty.small_medium, 12.0, 17.0)).color(ink))
             .on_press(move |s: &mut Ed| { s.tab = t; s.want_samples(); }));
     }
-    c
+    list
 }
 
 /// The video itself, with handles for whatever can be moved on it.
@@ -179,15 +174,15 @@ fn stage(k: &Kit, s: &Ed) -> El {
     let (w, h) = s.project.shape.size();
     let f = ((aw - 32.0) / w as f32).min((ah - 24.0) / h as f32).max(0.05);
     let (vw, vh) = ((w as f32 * f).round(), (h as f32 * f).round());
-    let area = el().key("stage").grow(1.0).h_full().min_w(0.0).center().fill(Color::srgb(0x1B_1828)).on_layout(|s: &mut Ed, r| s.stage = [r[2], r[3]]);
+    let area = el().key("stage").grow(1.0).h_full().min_w(0.0).center().fill(c(VIEWER)).on_layout(|s: &mut Ed, r| s.stage = [r[2], r[3]]);
     if s.project.is_empty() {
         let over = s.drop_over;
-        return area.child(col().key("empty").w((aw - 64.0).min(420.0)).h((ah - 48.0).min(300.0)).center().gap(12.0).radius(20.0).border(2.0, Color::srgb(0xFF_FFFF).alpha(if over { 0.9 } else { 0.3 }))
-            .fill(Color::srgb(0xFF_FFFF).alpha(if over { 0.14 } else { 0.05 })).cursor(Cursor::Pointer).role("button").label("Add videos or photos").focusable(true)
+        return area.child(col().key("empty").w((aw - 64.0).min(420.0)).h((ah - 48.0).min(300.0)).center().gap(12.0).radius(20.0).border(2.0, c(WHITE).alpha(if over { 0.9 } else { 0.3 }))
+            .fill(c(WHITE).alpha(if over { 0.14 } else { 0.05 })).cursor(Cursor::Pointer).role("button").label("Add videos or photos").focusable(true)
             .on_press(|_: &mut Ed, tx: &mut Tx| choose_files(tx, false))
-            .child(icon(&icons::ADD, 44.0).color(Color::srgb(0xFF_FFFF)))
-            .child(text("Drop your videos and photos here").font(big(k, 18.0)).color(Color::srgb(0xFF_FFFF)))
-            .child(text("or click to choose them").font(sized(k.ty.ui, 14.0, 20.0)).color(Color::srgb(0xFF_FFFF).alpha(0.75))));
+            .child(icon(&icons::ADD, 44.0).color(c(WHITE)))
+            .child(text("Drop your videos and photos here").font(big(k, 18.0)).color(c(WHITE)))
+            .child(text("or click to choose them").font(sized(k.ty.ui, 14.0, 20.0)).color(c(WHITE).alpha(0.75))));
     }
     let mut v = el().key("video").size(vw, vh).radius(8.0).pixels(&s.player.pixels).clip_rounded(8.0).role("img").label("Your video").on_press(|s: &mut Ed| s.select(None));
     if !s.player.playing() {
@@ -196,7 +191,7 @@ fn stage(k: &Kit, s: &Ed) -> El {
             let kind = if words { Kind::Words } else { Kind::Overlay };
             let on = s.sel == Some((kind, id));
             v = v.child(el().key(format!("box-{id}")).absolute(b[0] * vw, b[1] * vh).size(b[2] * vw, b[3] * vh).radius(6.0).cursor(Cursor::Move).label("Drag to move")
-                .border(2.0, if on { Color::srgb(0xFF_FFFF) } else { Color::srgb(0xFF_FFFF).alpha(0.0) }).hover(Color::srgb(0xFF_FFFF).alpha(0.12))
+                .border(2.0, if on { c(WHITE) } else { c(WHITE).alpha(0.0) }).hover(c(WHITE).alpha(0.12))
                 .on_drag(move |s: &mut Ed, d: &mut Drag, _: &mut Tx| {
                     match d.phase {
                         Phase::Down => {
@@ -218,13 +213,41 @@ fn stage(k: &Kit, s: &Ed) -> El {
     area.child(v)
 }
 
+// ---- recording ----
+
+/// Covers everything but the video, so nothing else can be pressed by accident.
+fn recording(k: &Kit, s: &Ed, t: &Take, layer: &mut Vec<El>) {
+    let talking = t.step == Step::Talking;
+    let (words, small) = match t.step {
+        Step::Opening => ("Opening the microphone…".to_owned(), "If your computer asks, press Allow."),
+        Step::Ready { .. } => ("Get ready".to_owned(), "The video plays silently while you talk."),
+        Step::Talking => (format!("Recording {}", clock(s.player.time() - t.start)), "It stops by itself when the video ends."),
+    };
+    let mut card = row().key("recording").role("status").label(words.clone()).w(620.0).padding(16.0).gap(16.0).items_center().radius(16.0).fill(k.c.layer_02).border(1.0, k.c.border_base).shadow(8.0, 30.0, c(0).alpha(0.5))
+        .child(el().size(16.0, 16.0).radius(8.0).fill(if talking { c(REC) } else { k.c.layer_03 }))
+        .child(col().grow(1.0).min_w(0.0).gap(2.0).child(text(words).font(big(k, 16.0)).color(k.c.text_base)).child(text(small).font(k.ty.ui).color(k.c.text_muted)));
+    if t.step != Step::Opening {
+        let level = t.mic.level().meter().clamp(0.0, 1.0);
+        card = card.child(el().w(90.0).h(8.0).radius(4.0).fill(k.c.layer_03).label("How loud you are").child(el().w(90.0 * level).h(8.0).radius(4.0).fill(c(VOICE))));
+    }
+    card = card.child(Button::new("Cancel").control_size(ControlSize::Large).variant(ButtonVariant::Ghost).on_press(Ed::drop_take).build(k).key("record-cancel"));
+    if talking { card = card.child(Button::new("Stop").control_size(ControlSize::Large).variant(ButtonVariant::Submit).on_press(Ed::end_take).build(k).key("record-stop")); }
+    let mut cover = col().key("record-cover").absolute(0.0, 0.0).w_full().h_full().items_center().justify_end().pb(150.0).on_press(|_: &mut Ed| {}).child(card);
+    if let Some(n) = t.count(s.now()) {
+        let [w, h] = s.stage;
+        // Over the middle of the video: the rail and drawer are to its left.
+        cover = cover.child(row().absolute(394.0, 58.0).size(w, h).center().inert().child(el().size(150.0, 150.0).center().radius(75.0).fill(c(0).alpha(0.6)).child(text(n.to_string()).font(big(k, 84.0)).color(c(WHITE)).key("count"))));
+    }
+    layer.push(cover);
+}
+
 // ---- saving ----
 
 fn saving(k: &Kit, s: &Ed, v: &Saving, layer: &mut Vec<El>) {
     let choice = |q: Quality, name: &'static str, what: &'static str| {
         let on = s.quality == q;
         col().key(format!("quality-{name}")).grow(1.0).padding(16.0).gap(4.0).radius(14.0).cursor(Cursor::Pointer).role("radio").label(name).checked(on).focusable(true)
-            .fill(if on { Color::srgb(PINK).alpha(0.08) } else { k.c.layer_01 }).border(if on { 2.0 } else { 1.0 }, if on { Color::srgb(PINK) } else { k.c.border_base })
+            .fill(if on { c(ACCENT).alpha(0.22) } else { k.c.layer_01 }).border(if on { 2.0 } else { 1.0 }, if on { c(ACCENT) } else { k.c.border_base })
             .child(text(name).font(big(k, 16.0)).color(k.c.text_base)).child(text(what).font(k.ty.ui).color(k.c.text_muted).wrap())
             .on_press(move |s: &mut Ed| s.quality = q)
     };
@@ -278,6 +301,14 @@ fn saving(k: &Kit, s: &Ed, v: &Saving, layer: &mut Vec<El>) {
 /// Keyboard shortcuts, the same ones other editors use.
 pub fn on_key(s: &mut Ed, e: &KeyEvent, _: &mut Tx) -> bool {
     if s.home || s.saving.is_some() { return false; }
+    if s.take.is_some() {
+        match &e.key {
+            Key::Escape => s.drop_take(),
+            Key::Text(t) if t == " " => s.end_take(),
+            _ => {}
+        }
+        return true;
+    }
     let cmd = |c| e.is_command(c);
     if cmd('z') { if e.mods.shift { s.redo() } else { s.undo() } }
     else if cmd('y') { s.redo() }

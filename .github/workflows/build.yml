@@ -1,5 +1,6 @@
 name: build
 on: [push, workflow_dispatch]
+concurrency: { group: "build-${{ github.ref }}", cancel-in-progress: true }
 jobs:
   app:
     strategy:
@@ -9,11 +10,18 @@ jobs:
           - { os: macos-latest, ffmpeg: brew install ffmpeg, format: dmg }
           - { os: windows-latest, ffmpeg: choco install ffmpeg -y, format: win-zip }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
+        with: { cache-on-failure: true }
       - run: ${{ matrix.ffmpeg }}
-      - run: cargo test
+      - run: cargo test --no-run
+      # Each group on its own, so one that hangs or fails doesn't hide the others.
+      - { if: "!cancelled()", timeout-minutes: 3, run: cargo test --lib }
+      - { if: "!cancelled()", timeout-minutes: 8, run: cargo test --test engine -- --nocapture }
+      - { if: "!cancelled()", timeout-minutes: 12, run: cargo test --test editor -- --nocapture }
+      - { if: "!cancelled()", timeout-minutes: 3, run: cargo test --test live -- --nocapture }
       - run: cargo install --git https://github.com/anomalyco/rune --rev 6e57ad774e94b3409cd24ba138678b43e7e9ff5a rune-cli
       - run: rune bundle --format ${{ matrix.format }} -o dist
       - uses: actions/upload-artifact@v4

@@ -7,7 +7,7 @@ pub mod text;
 pub mod transition;
 
 use crate::media::{Frame, Readers, Source};
-use crate::project::{Clip, FRAME, Fit, Media, Overlay, Project};
+use crate::project::{Behind, Clip, FRAME, Fit, Mask, Media, Overlay, Project};
 use rayon::prelude::*;
 
 /// Repeatable randomness: the same moment always looks the same.
@@ -214,6 +214,60 @@ fn place(src: &Frame, w: usize, h: usize, fit: Fit, pose: Pose) -> Frame {
     })
 }
 
+/// Put only the people of a source picture over `back`. How much of each point is a person is in
+/// the fourth value.
+fn place_over(src: &Frame, back: &Frame, pose: Pose) -> Frame {
+    let (w, h) = (back.w, back.h);
+    let (sin, cos) = (-pose.angle).sin_cos();
+    let inv = 1.0 / pose.zoom;
+    paint(w, h, |x, y| {
+        let b = back.at(x, y);
+        let b = [b[0], b[1], b[2]].map(f32::from);
+        let dx = x as f32 + 0.5 - w as f32 / 2.0 - pose.x * w as f32;
+        let dy = y as f32 + 0.5 - h as f32 / 2.0 - pose.y * h as f32;
+        let u = (dx * cos - dy * sin) * inv + src.w as f32 / 2.0 - 0.5;
+        let v = (dx * sin + dy * cos) * inv + src.h as f32 / 2.0 - 0.5;
+        // One point of slack: sizes are rounded to even numbers.
+        if u < -1.5 || v < -1.5 || u > src.w as f32 + 0.5 || v > src.h as f32 + 0.5 { return b; }
+        let c = sample(src, u, v);
+        let a = c[3] / 255.0;
+        std::array::from_fn(|i| b[i] + (c[i] - b[i]) * a)
+    })
+}
+
+/// The place without the people, out of focus. They are left out of the softening, or their colours
+/// would glow around them.
+fn soft_place(src: &Frame, w: usize, h: usize, pose: Pose) -> Frame {
+    // A quarter of the size is plenty for something blurred.
+    let (sw, sh) = ((w / 4).max(8), (h / 4).max(8));
+    let small = shrink(src, (src.w * sw / w).max(4), (src.h * sh / h).max(4));
+    let (mut seen, mut much) = (small.clone(), small.clone());
+    for ((s, m), px) in seen.data.chunks_exact_mut(4).zip(much.data.chunks_exact_mut(4)).zip(small.data.chunks_exact(4)) {
+        let keep = (1.0 - f32::from(px[3]) / 64.0).max(0.0);
+        for i in 0..3 { s[i] = (f32::from(px[i]) * keep) as u8; m[i] = (255.0 * keep) as u8; }
+        s[3] = 255;
+        m[3] = 255;
+    }
+    // Full of picture to the edges, whatever shape the clip is.
+    let k = (sw as f32 / small.w as f32).max(sh as f32 / small.h as f32).max(1.0);
+    let pose = Pose { zoom: pose.zoom * k, ..pose };
+    let soft = |f: &Frame| blur(&place(f, sw, sh, Fit::Fill, pose), sh.max(sw) as f32 / 55.0);
+    let (seen, much) = (soft(&seen), soft(&much));
+    let (kx, ky) = (sw as f32 / w as f32, sh as f32 / h as f32);
+    paint(w, h, |x, y| {
+        let (u, v) = ((x as f32 + 0.5) * kx - 0.5, (y as f32 + 0.5) * ky - 0.5);
+        let (s, m) = (sample(&seen, u, v), sample(&much, u, v)[0].max(4.0) / 255.0);
+        [s[0] / m, s[1] / m, s[2] / m].map(|v| v.min(255.0))
+    })
+}
+
+/// Pull the edge in a little, so a rim of the old background doesn't show.
+fn firm(v: u8) -> u8 { (smooth((f32::from(v) / 255.0 - 0.12) / 0.8) * 255.0 + 0.5) as u8 }
+
+/// Keys for a clip's extra pictures, beside its own.
+const PEOPLE: u64 = 1 << 62;
+const BEHIND: u64 = 1 << 61;
+
 /// Draws frames at one size, keeping decoders and lettering ready between them.
 pub struct Renderer {
     pub w: usize,
@@ -248,10 +302,35 @@ impl Renderer {
         let source = Source::of_clip(c, self.w, self.h);
         let src = self.readers.get(c.id, &source, c.from + into * c.speed);
         let pose = motion(&c.motion, into as f32, c.len() as f32).then(extra);
-        let mut f = place(&src, self.w, self.h, c.fit, pose);
+        let mut f = match &c.cut {
+            Some(m) if m.ready() => {
+                let mut src = src;
+                self.people(c.id, m, &source, c.from + into * c.speed, &mut src);
+                let back = match &c.behind {
+                    Behind::Blur => soft_place(&src, self.w, self.h, pose),
+                    Behind::Colour(c) => Frame::filled(self.w, self.h, [c[0], c[1], c[2], 255]),
+                    Behind::Photo { path, width, height } => {
+                        let photo = Clip { path: path.clone(), media: Media::Photo, width: *width, height: *height, ..Default::default() };
+                        let pic = self.readers.get(c.id | BEHIND, &Source::of_clip(&photo, self.w, self.h), 0.0);
+                        place(&pic, self.w, self.h, Fit::Fill, Pose::STILL)
+                    }
+                };
+                place_over(&src, &back, pose)
+            }
+            _ => place(&src, self.w, self.h, c.fit, pose),
+        };
         color::Grade::of_clip(c).apply(&mut f);
         fx::apply(&c.fx, &mut f, into as f32, c.len() as f32);
         f
+    }
+
+    /// Write how much of each point is a person into a picture's fourth value.
+    fn people(&mut self, id: u64, m: &Mask, of: &Source, t: f64, pic: &mut Frame) {
+        let photo = of.media == Media::Photo;
+        // Half a frame in, so rounding can't pick the neighbour.
+        let source = Source { path: m.path.clone(), hdr: false, ..of.clone() };
+        let mask = self.readers.get(id | PEOPLE, &source, if photo { 0.0 } else { (t - m.from).clamp(0.0, (m.to - m.from).max(0.0)) });
+        for (p, m) in pic.data.chunks_exact_mut(4).zip(mask.data.chunks_exact(4)) { p[3] = firm(m[0]); }
     }
 
     /// Where words and pictures landed in the last frame, for picking them up with the mouse.
@@ -300,13 +379,15 @@ impl Renderer {
     fn overlay(&mut self, o: &Overlay, into: f64, f: &mut Frame) {
         let source = Source::of_overlay(o, self.w);
         let t = if o.source_len > 0.0 { into % o.source_len } else { into };
-        let pic = self.readers.get(o.id, &source, t);
+        let mut pic = self.readers.get(o.id, &source, t);
+        let cut = o.cut.as_ref().filter(|m| m.ready());
+        if let Some(m) = cut { self.people(o.id, m, &source, t, &mut pic); }
         let pop = smooth((into / 0.18) as f32).min(smooth(((o.len - into) / 0.15) as f32)).max(0.0);
         let k = (0.7 + 0.3 * pop).max(0.05);
         let (pw, ph) = (pic.w as f32 * k, pic.h as f32 * k);
         let (left, top) = (o.x * f.w as f32 - pw / 2.0, o.y * f.h as f32 - ph / 2.0);
         self.text.boxes.push((o.id, [left / f.w as f32, top / f.h as f32, pw / f.w as f32, ph / f.h as f32]));
-        let corner = if o.round { pw.min(ph) / 2.0 } else if o.green { 0.0 } else { pw.min(ph) * 0.05 };
+        let corner = if o.round { pw.min(ph) / 2.0 } else if o.green || cut.is_some() { 0.0 } else { pw.min(ph) * 0.05 };
         let w = f.w;
         f.data.par_chunks_exact_mut(w * 4).enumerate().for_each(|(y, row)| {
             let v = y as f32 + 0.5 - top;

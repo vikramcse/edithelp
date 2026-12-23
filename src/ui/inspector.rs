@@ -34,7 +34,7 @@ pub fn inspector(k: &Kit, s: &Ed) -> El {
         else if let Some(w) = s.selected_words() { (if w.style == "Sticker" { "Sticker" } else if w.caption { "Captions" } else { "Words" }, words(k, s, w)) }
         else if let Some(x) = s.selected_sound() { (match x.kind { SoundKind::Music => "Music", SoundKind::Voice => "Voice", SoundKind::Effect => "Sound" }, sound(k, x)) }
         else if let Some(m) = s.selected_moment() { ("Moment", moment(k, m)) }
-        else if let Some(o) = s.selected_overlay() { ("On top", overlay(k, o)) }
+        else if let Some(o) = s.selected_overlay() { ("On top", overlay(k, s, o)) }
         else {
             let tip = |a: &str, b: &str| col().gap(2.0).child(text(a.to_owned()).font(sized(k.ty.ui_medium, 14.0, 20.0)).color(k.c.text_base)).child(text(b.to_owned()).font(k.ty.ui).color(k.c.text_muted).wrap().w(IN));
             ("Click something to change it", col().gap(16.0).child(tip("Clips, words and sounds", "Click one in the strip below and its settings show here."))
@@ -55,7 +55,7 @@ fn clip(k: &Kit, s: &Ed, c: &Clip) -> El {
     if video {
         let speeds = [0.5, 1.0, 1.5, 2.0, 4.0];
         let at = speeds.iter().position(|x| (*x - c.speed).abs() < 0.01);
-        b = b.child(col().gap(6.0).child(section(k, "Speed")).child(SegmentedControl::new(&["½×", "1×", "1½×", "2×", "4×"], at).label("Speed").width(Some(IN)).on_pick(move |s: &mut Ed, i, _: &mut Tx| s.clip(None, true, |c| c.speed = speeds[i])).build(k).key("speed")));
+        b = b.child(col().gap(6.0).child(section(k, "Speed, times normal")).child(SegmentedControl::new(&["½", "1", "1½", "2", "4"], at).label("Speed").width(Some(IN)).on_pick(move |s: &mut Ed, i, _: &mut Tx| s.clip(None, true, |c| c.speed = speeds[i])).build(k).key("speed")));
         if c.has_audio { b = b.child(button(k, &icons::PAUSES, "Remove the pauses", ButtonVariant::Outline).on_press(Ed::remove_pauses).build(k).w_full().key("pauses")); }
     } else {
         b = b.child(slide(k, "photo-len", "How long", c.len() as f32, 0.5, 15.0, format!("{:.1} s", c.len()), |s, v| s.clip(Some("photo-len"), true, |c| { c.from = 0.0; c.to = snap(f64::from(v)); c.source_len = c.to; c.speed = 1.0; })));
@@ -64,6 +64,7 @@ fn clip(k: &Kit, s: &Ed, c: &Clip) -> El {
     let at = fits.iter().position(|f| *f == c.fit);
     b = b.child(col().gap(6.0).child(section(k, "Fit to the screen")).child(SegmentedControl::new(&["Fill", "Blur", "Black"], at).label("Fit").width(Some(IN)).on_pick(move |s: &mut Ed, i, _: &mut Tx| s.clip(None, false, |c| c.fit = fits[i])).build(k).key("fit"))
         .child(row().gap(8.0).child(named(k, &icons::TURN, "Turn", true, |s| s.clip(None, false, |c| c.turn = (c.turn + 1) % 4))).child(named(k, &icons::FLIP, "Flip", true, |s| s.clip(None, false, |c| c.flip = !c.flip)))));
+    b = b.child(background(k, s, c));
     let mut on = col().w_full().gap(6.0);
     let mut any = false;
     if !c.look.is_empty() { any = true; on = on.child(chip(k, "Look", &c.look, |s| s.clip(None, false, |c| c.look.clear()))); }
@@ -75,7 +76,6 @@ fn clip(k: &Kit, s: &Ed, c: &Clip) -> El {
             .child(slide(k, "arrive", "Arriving takes", c.transition_len as f32, 0.15, 2.0, format!("{:.1} s", c.transition_len), |s, v| s.clip(Some("arrive"), false, |c| c.transition_len = f64::from(v))));
     }
     if any { b = b.child(on); }
-    let _ = s;
     b.child(section(k, "Colours"))
         .child(slide(k, "bright", "Brightness", c.bright, -1.0, 1.0, signed(c.bright), |s, v| s.clip(Some("bright"), false, |c| c.bright = v)))
         .child(slide(k, "contrast", "Contrast", c.contrast, -1.0, 1.0, signed(c.contrast), |s, v| s.clip(Some("contrast"), false, |c| c.contrast = v)))
@@ -105,7 +105,7 @@ fn words(k: &Kit, s: &Ed, w: &Words) -> El {
 
 fn pill(k: &Kit, group: &str, name: &'static str, on: bool, f: impl Fn(&mut Ed) + 'static) -> El {
     el().key(format!("{group}-{name}")).h(32.0).px(12.0).center().radius(16.0).cursor(Cursor::Pointer).role("button").label(name).a11y_selected(on).focusable(true)
-        .fill(if on { Color::srgb(PINK) } else { k.c.layer_02 }).hover(k.c.hover).child(text(name).font(k.ty.ui_medium).color(if on { Color::srgb(0xFF_FFFF) } else { k.c.text_base })).on_press(move |s: &mut Ed| f(s))
+        .fill(if on { Color::srgb(ACCENT) } else { k.c.layer_02 }).hover(k.c.hover).child(text(name).font(k.ty.ui_medium).color(if on { Color::srgb(0xFF_FFFF) } else { k.c.text_base })).on_press(move |s: &mut Ed| f(s))
 }
 
 fn sound(k: &Kit, x: &Sound) -> El {
@@ -135,10 +135,49 @@ fn moment(k: &Kit, m: &Moment) -> El {
     b.child(text("Open Effects to swap these. The sound and words can be clicked and changed on their own.").font(k.ty.ui).color(k.c.text_muted).wrap().w(IN))
 }
 
-fn overlay(k: &Kit, o: &Overlay) -> El {
+/// How far finding the people has come.
+fn waiting(k: &Kit, p: f32) -> El {
+    col().w_full().gap(8.0).child(Progress::new(Some(p)).build(k))
+        .child(text(format!("Finding the person… {}%. You can carry on editing.", (p * 100.0) as u32)).font(k.ty.ui).color(k.c.text_muted).wrap().w(IN).key("cut-wait"))
+}
+
+/// Taking away what is behind the people, and what to put there.
+fn background(k: &Kit, s: &Ed, x: &Clip) -> El {
+    let mut b = col().w_full().gap(10.0).child(switch(k, "cut-out", "Remove background", if x.cut.is_some() { "" } else { "Keeps the person and changes what is behind them. No green screen needed." }, x.cut.is_some(), Ed::cut_out));
+    if x.cut.is_none() { return b; }
+    if let Some(p) = s.cut_progress(x.id) { b = b.child(waiting(k, p)); }
+    let photo = matches!(x.behind, Behind::Photo { .. });
+    b = b.child(section(k, "Behind the person")).child(row().w_full().flex_wrap().gap(6.0)
+        .child(pill(k, "behind", "Blur", x.behind == Behind::Blur, |s| s.behind(Behind::Blur)))
+        .child(el().key("behind-photo").h(32.0).px(12.0).center().radius(16.0).cursor(Cursor::Pointer).role("button").label("Your photo").a11y_selected(photo).focusable(true)
+            .fill(if photo { c(ACCENT) } else { k.c.layer_02 }).hover(k.c.hover).child(text("Your photo…").font(k.ty.ui_medium).color(if photo { c(WHITE) } else { k.c.text_base }))
+            .on_press(|_: &mut Ed, tx: &mut Tx| {
+                let kinds = ["jpg", "jpeg", "png", "heic", "heif", "webp", "bmp"].map(str::to_owned).to_vec();
+                tx.open_files(FileDialogOptions { title: "Choose a photo to go behind".into(), filters: vec![("Photos".into(), kinds)], ..Default::default() }, |s: &mut Ed, r, _: &mut Tx| match r {
+                    Ok(Some(mut f)) if !f.is_empty() => s.behind_photo(f.remove(0)),
+                    Ok(_) => {}
+                    Err(_) => s.warn("The file window couldn't open."),
+                });
+            })));
+    let mut colours = row().w_full().gap(8.0);
+    for (name, v) in COLOURS {
+        let on = x.behind == Behind::Colour(*v);
+        let u = u32::from_be_bytes([0, v[0], v[1], v[2]]);
+        colours = colours.child(el().key(format!("behind-{name}")).size(28.0, 28.0).radius(14.0).fill(c(u)).border(if on { 3.0 } else { 1.0 }, if on { c(PICKED) } else { k.c.border_base }).cursor(Cursor::Pointer).role("button").label(*name).help(*name).a11y_selected(on).focusable(true)
+            .on_press(move |s: &mut Ed| s.behind(Behind::Colour(*v))));
+    }
+    b.child(colours)
+}
+
+const COLOURS: &[(&str, [u8; 3])] = &[("White", [255, 255, 255]), ("Black", [0, 0, 0]), ("Cream", [245, 232, 208]), ("Pink", [248, 187, 208]), ("Yellow", [255, 213, 79]), ("Green", [102, 187, 106]), ("Blue", [66, 133, 244])];
+
+fn overlay(k: &Kit, s: &Ed, o: &Overlay) -> El {
+    let mut cut = col().w_full().gap(10.0).child(switch(k, "cut-out", "Remove background", "Keeps only the person. No green screen needed.", o.cut.is_some(), Ed::cut_out));
+    if let Some(p) = s.cut_progress(o.id) { cut = cut.child(waiting(k, p)); }
     col().w_full().gap(16.0)
         .child(slide(k, "top-size", "Size", o.scale, 0.1, 1.5, percent(o.scale), |s, v| s.overlay(Some("top-size"), |o| o.scale = v)))
         .child(switch(k, "round", "Make it round", "", o.round, |s| s.overlay(None, |o| o.round = !o.round)))
+        .child(cut)
         .child(switch(k, "green", "Remove green background", "For clips filmed in front of a green screen.", o.green, |s| s.overlay(None, |o| o.green = !o.green)))
         .child(text("Drag it on the video to move it.").font(k.ty.ui).color(k.c.text_muted))
 }

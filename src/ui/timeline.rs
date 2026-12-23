@@ -32,10 +32,10 @@ pub fn controls(k: &Kit, s: &Ed) -> El {
     row().key("controls").w_full().h(54.0).px(14.0).gap(8.0).items_center().fill(k.c.layer_01).border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted)
         .child(row().grow(1.0).gap(8.0)
             .child(named(k, &icons::CUT, "Cut", full, Ed::split)).child(named(k, &icons::TRASH, "Delete", some, Ed::delete))
-            .child(named(k, &icons::COPY, "Copy", some, Ed::duplicate)).child(named(k, &icons::SNOW, "Freeze", full, Ed::freeze)))
+            .child(named(k, &icons::COPY, "Copy", some, Ed::duplicate)).child(named(k, &icons::SNOW, "Freeze", full, Ed::freeze)).child(named(k, &icons::MIC, "Record", full, Ed::record)))
         .child(text(clock(s.player.time())).font(sized(k.ty.ui_medium, 14.0, 20.0)).color(k.c.text_base).w(56.0).align(rune::Align::End).key("now"))
-        .child(el().key("play").size(44.0, 44.0).center().radius(22.0).fill(k.c.text_base).cursor(Cursor::Pointer).role("button").label(if playing { "Pause" } else { "Play" }).focusable(true).press_scale(0.94)
-            .child(icon(if playing { &icons::PAUSE } else { &icons::PLAY }, 20.0).color(k.c.layer_01)).on_press(Ed::toggle_play))
+        .child(el().key("play").size(44.0, 44.0).center().radius(22.0).fill(k.c.layer_03).hover(k.c.hover).cursor(Cursor::Pointer).role("button").label(if playing { "Pause" } else { "Play" }).focusable(true).press_scale(0.94)
+            .child(icon(if playing { &icons::PAUSE } else { &icons::PLAY }, 20.0).color(k.c.text_base)).on_press(Ed::toggle_play))
         .child(text(clock(s.project.len())).font(sized(k.ty.ui_medium, 14.0, 20.0)).color(k.c.text_muted).w(56.0).key("total"))
         .child(row().grow(1.0).justify_end().gap(4.0).items_center()
             .child(tool(k, &icons::MINUS, "See more of the video", full, |s| s.zoom = (s.zoom / 1.4).max(3.0)))
@@ -56,7 +56,7 @@ pub fn timeline(k: &Kit, s: &Ed) -> El {
     for m in &p.moments { above.push(Item { id: m.id, kind: Kind::Moment, start: m.start, len: m.len, name: m.name.clone(), color: MOMENT, bars: None }); }
     for o in &p.overlays { above.push(Item { id: o.id, kind: Kind::Overlay, start: o.start, len: o.len, name: o.path.file_stem().unwrap_or_default().to_string_lossy().into_owned(), color: OVERLAY, bars: None }); }
     let mut below: Vec<Item> = Vec::new();
-    for x in &p.sounds { below.push(Item { id: x.id, kind: Kind::Sound, start: x.start, len: x.len, name: x.name.clone(), color: if x.kind == SoundKind::Music { MUSIC } else { SOUND }, bars: Some((x.source.clone(), x.from / x.source_len.max(0.01), (x.from + x.len) / x.source_len.max(0.01))) }); }
+    for x in &p.sounds { below.push(Item { id: x.id, kind: Kind::Sound, start: x.start, len: x.len, name: x.name.clone(), color: match x.kind { SoundKind::Music => MUSIC, SoundKind::Voice => VOICE, SoundKind::Effect => SOUND }, bars: Some((x.source.clone(), x.from / x.source_len.max(0.01), (x.from + x.len) / x.source_len.max(0.01))) }); }
     let (ra, na) = rows(&above);
     let (rb, nb) = rows(&below);
     let clips_y = RULER + na.max(1) as f32 * ROW + 6.0;
@@ -91,7 +91,7 @@ pub fn timeline(k: &Kit, s: &Ed) -> El {
     }
     if let Some(d) = &s.drag {
         let at = p.clip_start(d.slot.min(p.clips.len()));
-        t = t.child(el().key("slot").absolute(x(at) - 3.0, clips_y - 4.0).size(4.0, CLIPS + 8.0).radius(2.0).fill(Color::srgb(PINK)));
+        t = t.child(el().key("slot").absolute(x(at) - 3.0, clips_y - 4.0).size(4.0, CLIPS + 8.0).radius(2.0).fill(Color::srgb(PICKED)));
     }
     for (n, i) in above.iter().enumerate() { t = t.child(item(k, s, i).absolute(x(i.start), RULER + 2.0 + ra[n] as f32 * ROW)); }
     for (n, i) in below.iter().enumerate() { t = t.child(item(k, s, i).absolute(x(i.start), below_y + rb[n] as f32 * ROW)); }
@@ -113,7 +113,7 @@ fn shell(k: &Kit, s: &Ed, t: El) -> El {
 
 fn handle(id: u64, left: bool, w: f32) -> El {
     el().key(format!("edge-{id}-{}", if left { "left" } else { "right" })).absolute(if left { 0.0 } else { w - 10.0 }, 0.0).size(10.0, CLIPS).cursor(Cursor::ResizeEw).label(if left { "Drag to change where it starts" } else { "Drag to change where it ends" })
-        .fill(Color::srgb(PINK)).center().child(el().size(2.0, 18.0).radius(1.0).fill(Color::srgb(0xFF_FFFF)))
+        .fill(Color::srgb(PICKED)).center().child(el().size(2.0, 18.0).radius(1.0).fill(Color::srgb(0x2A_2000)))
         .on_drag(move |s: &mut Ed, d: &mut Drag, _: &mut Tx| match d.phase {
             Phase::Down => if let Some(c) = s.project.clips.iter().find(|c| c.id == id) { s.trim_from = (c.from, c.to); s.player.pause(); },
             Phase::Move => {
@@ -132,7 +132,7 @@ fn handle(id: u64, left: bool, w: f32) -> El {
 fn clip(k: &Kit, s: &Ed, c: &Clip, i: usize, w: f32) -> El {
     let id = c.id;
     let on = s.sel == Some((Kind::Clip, id));
-    let mut e = el().key(format!("clip-{id}")).size(w, CLIPS).radius(9.0).fill(Color::srgb(CLIP)).clip_rounded(9.0).cursor(Cursor::Grab).role("button").label(format!("Clip {}: {}", i + 1, c.name())).a11y_selected(on)
+    let mut e = el().key(format!("clip-{id}")).size(w, CLIPS).radius(6.0).fill(Color::srgb(CLIP)).clip_rounded(6.0).cursor(Cursor::Grab).role("button").label(format!("Clip {}: {}", i + 1, c.name())).a11y_selected(on)
         .on_drag(move |s: &mut Ed, d: &mut Drag, _: &mut Tx| match d.phase {
             Phase::Down => { s.player.pause(); s.select(Some((Kind::Clip, id))); }
             Phase::Move => if d.dx.abs() > 8.0 || s.drag.is_some() {
@@ -167,7 +167,7 @@ fn clip(k: &Kit, s: &Ed, c: &Clip, i: usize, w: f32) -> El {
         if !tag.is_empty() { e = e.child(el().absolute(12.0, 5.0).px(6.0).h(18.0).center().radius(5.0).fill(Color::srgb(0).alpha(0.6)).child(text(tag).font(k.ty.small_medium).color(Color::srgb(0xFF_FFFF))).inert()); }
     }
     if !c.transition.is_empty() { e = e.child(el().absolute(0.0, 0.0).size((c.transition_len.min(c.len()) as f32 * s.zoom).min(w), CLIPS).fill(Color::srgb(0xFF_FFFF).alpha(0.45)).inert()); }
-    if on { e = e.child(el().absolute(0.0, 0.0).size(w, CLIPS).radius(9.0).border(3.0, Color::srgb(PINK)).inert()).child(handle(id, true, w)).child(handle(id, false, w)); }
+    if on { e = e.child(el().absolute(0.0, 0.0).size(w, CLIPS).radius(6.0).border(2.5, Color::srgb(PICKED)).inert()).child(handle(id, true, w)).child(handle(id, false, w)); }
     e
 }
 
@@ -192,7 +192,7 @@ fn item(k: &Kit, s: &Ed, i: &Item) -> El {
     let on = s.sel == Some((kind, id));
     let w = (i.len as f32 * s.zoom - 2.0).max(14.0);
     let h = ROW - 4.0;
-    let mut e = el().key(format!("item-{id}")).size(w, h).radius(7.0).clip_rounded(7.0).fill(Color::srgb(i.color)).cursor(Cursor::Grab).role("button").label(i.name.clone()).a11y_selected(on)
+    let mut e = el().key(format!("item-{id}")).size(w, h).radius(5.0).clip_rounded(5.0).fill(Color::srgb(i.color)).cursor(Cursor::Grab).role("button").label(i.name.clone()).a11y_selected(on)
         .on_drag(move |s: &mut Ed, d: &mut Drag, _: &mut Tx| match d.phase {
             Phase::Down => { s.player.pause(); s.select(Some((kind, id))); s.item_from = s.span(id); }
             Phase::Move => if d.dx.abs() > 3.0 || s.item_moved { s.item_moved = true; let to = s.item_from.0 + f64::from(d.dx / s.zoom); s.slide(id, to, &format!("slide-{id}")); },
@@ -205,8 +205,8 @@ fn item(k: &Kit, s: &Ed, i: &Item) -> El {
     if let Some((source, a, b)) = &i.bars { e = e.child(bars(s, source, *a, *b, w, h, 0.8, Color::srgb(0xFF_FFFF).alpha(0.2)).absolute(0.0, 0.0)); }
     if w > 22.0 { e = e.child(row().absolute(0.0, 0.0).size(w, h).px(8.0).items_center().inert().child(text(i.name.clone()).font(sized(k.ty.small_medium, 12.0, 17.0)).color(Color::srgb(0xFF_FFFF)).max_lines(1).w(w - 14.0))); }
     if on {
-        e = e.child(el().absolute(0.0, 0.0).size(w, h).radius(7.0).border(2.5, k.c.text_base).inert())
-            .child(el().key(format!("edge-{id}-right")).absolute(w - 9.0, 0.0).size(9.0, h).fill(k.c.text_base).cursor(Cursor::ResizeEw).label("Drag to change how long it lasts")
+        e = e.child(el().absolute(0.0, 0.0).size(w, h).radius(5.0).border(2.0, Color::srgb(PICKED)).inert())
+            .child(el().key(format!("edge-{id}-right")).absolute(w - 9.0, 0.0).size(9.0, h).fill(Color::srgb(PICKED)).cursor(Cursor::ResizeEw).label("Drag to change how long it lasts")
                 .on_drag(move |s: &mut Ed, d: &mut Drag, _: &mut Tx| match d.phase {
                     Phase::Down => s.item_from = s.span(id),
                     Phase::Move => { let to = s.item_from.1 + f64::from(d.dx / s.zoom); s.stretch(id, to, &format!("stretch-{id}")); }

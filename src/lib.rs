@@ -4,6 +4,8 @@ pub mod media;
 pub mod project;
 pub mod render;
 pub mod audio;
+pub mod cutout;
+pub mod record;
 pub mod sfx;
 pub mod export;
 pub mod online;

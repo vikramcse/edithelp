@@ -288,3 +288,92 @@ fn mistakes_with_youtube_links_are_explained() {
     assert!(ui.rt.state.tube.error.as_ref().unwrap().contains("after the start"));
     assert_eq!(ui.p().clips.len(), 2);
 }
+
+#[test]
+fn a_saved_video_is_only_deleted_after_saying_yes_and_older_ones_can_be_reached() {
+    let mut ui = Ui::editing("delete");
+    ui.rt.state.go_home();
+    ui.frames(2);
+    let file = ui.rt.state.recents[0].path.clone();
+    let clip = Project::load(&file).unwrap().clips[0].path.clone();
+    ui.click("delete-0");
+    ui.click("delete-no");
+    assert!(ui.rt.state.deleting.is_none() && ui.rt.take_trash_requests().is_empty(), "keeping it does nothing");
+    ui.click("delete-0");
+    ui.click("delete-yes");
+    let asked = ui.rt.take_trash_requests();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].paths, [file.clone()], "only the project goes, never the clips");
+    std::fs::remove_file(&file).unwrap(); // what the system does
+    assert!(ui.rt.complete_trash(asked[0].id, Ok(())));
+    ui.frames(3);
+    assert!(ui.rt.state.recents.is_empty() && clip.is_file());
+    assert!(ui.note().contains("still where they were"), "{}", ui.note());
+
+    for n in 0..14 { Project::new(format!("Video {n}"), Shape::Tall).save(&file.with_file_name(format!("v{n}.json"))).unwrap(); }
+    ui.rt.state.go_home();
+    ui.frames(2);
+    assert_eq!(ui.rt.state.recents.len(), 12);
+    ui.rt.state.list_more();
+    ui.frames(2);
+    assert_eq!(ui.rt.state.recents.len(), 14);
+}
+
+#[test]
+fn a_voice_is_recorded_over_the_video_and_lands_where_the_line_was() {
+    let mut ui = Ui::editing("voice");
+    rune::FakeMicrophone::sine(220.0, 0.5).install();
+    ui.rt.state.seek(1.0);
+    ui.click("tool-Record");
+    ui.frames(30);
+    assert!(ui.rt.state.take.as_ref().unwrap().count(ui.rt.state.now()).is_some(), "3, 2, 1 comes first");
+    ui.key(Key::Text("s".into()));
+    assert_eq!(ui.p().clips.len(), 2, "nothing else can happen meanwhile");
+    ui.frames(75);
+    assert!(ui.rt.state.player.playing(), "then the video plays");
+    ui.frames(60);
+    ui.click("record-stop");
+    let v = ui.p().sounds.last().unwrap().clone();
+    assert_eq!(v.kind, SoundKind::Voice);
+    assert!((v.start - 1.0).abs() < 0.05 && v.from > 2.5 && (v.from + v.len - v.source_len).abs() < 0.01 && (2.2..3.0).contains(&v.len), "{v:?}");
+    let heard = media::decode_audio(std::path::Path::new(&v.source), v.from, 1.0, 1.0);
+    assert!(heard.iter().any(|s| s.abs() > 0.2), "the voice is really in the file");
+    assert!(!ui.rt.state.player.playing());
+
+    // Throwing one away leaves no file and no change.
+    let files = || std::fs::read_dir(DIR.join("data-voice/voice")).unwrap().count();
+    let (n, before) = (files(), ui.p().clone());
+    ui.click("tool-Record");
+    ui.frames(110);
+    ui.click("record-cancel");
+    assert_eq!((files(), ui.p()), (n, &before));
+}
+
+#[test]
+fn a_microphone_that_is_not_allowed_is_explained() {
+    let mut ui = Ui::editing("no-mic");
+    rune::FakeMicrophone::silence().permission(rune::MicPermission::Denied).install();
+    ui.click("tool-Record");
+    ui.frames(5);
+    assert!(ui.rt.state.take.is_none() && ui.note().contains("Microphone"), "{}", ui.note());
+    assert!(ui.p().sounds.is_empty());
+}
+
+#[test]
+fn a_background_goes_and_comes_back_with_undo() {
+    let mut ui = Ui::editing("cutout");
+    let id = ui.p().clips[1].id;
+    ui.rt.state.select(Some((Kind::Clip, id)));
+    ui.frames(3);
+    ui.click("cut-out");
+    ui.frames(45);
+    let c = ui.p().clips[1].clone();
+    assert!(c.cut.as_ref().is_some_and(|m| m.path.is_file()), "{:?} {}", c.cut, ui.note());
+    ui.click("behind-Pink");
+    assert_eq!(ui.p().clips[1].behind, Behind::Colour([248, 187, 208]));
+    ui.click("cut-out");
+    assert!(ui.p().clips[1].cut.is_none());
+    ui.rt.state.undo();
+    ui.frames(45);
+    assert!(ui.p().clips[1].cut.as_ref().is_some_and(|m| m.path.is_file()));
+}
