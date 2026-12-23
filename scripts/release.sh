@@ -1,0 +1,33 @@
+#!/bin/bash
+# Publishes the version in Cargo.toml to everybody who has the app: scripts/release.sh "What is new"
+#
+# Before: raise `version` in Cargo.toml, commit, push, and wait for GitHub to finish building.
+# Needs `rune` and `rune-update-sign` on PATH, and the signing key in ~/.edithelp-release.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+stop() { echo "$1" >&2; exit 1; }
+notes=${1:-}; [ -n "$notes" ] || stop "Say what is new, in quotes."
+key=${EDITHELP_SIGNING_KEY:-$HOME/.edithelp-release/signing-key}; [ -f "$key" ] || stop "The signing key isn't at $key."
+repo=$(sed -n 's/^pub const OWNER: &str = "\(.*\)";/\1/p' src/update.rs)/$(sed -n 's/^pub const REPO: &str = "\(.*\)";/\1/p' src/update.rs)
+v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+[ -z "$(git status --porcelain)" ] || stop "Commit your changes first, so both computers get the same version."
+gh repo view "$repo" --json visibility -q .visibility | grep -qx PUBLIC || stop "$repo must exist and be public, or the app can't read it."
+gh release view "v$v" --repo "$repo" >/dev/null 2>&1 && stop "Version $v is already out. Raise it in Cargo.toml."
+run=$(gh run list --commit "$(git rev-parse HEAD)" --workflow build --status success --limit 1 --json databaseId -q '.[0].databaseId')
+[ -n "$run" ] || stop "GitHub hasn't finished building this commit for Windows, or it failed. Look at: gh run list"
+
+out=dist/$v; rm -rf "$out"; mkdir -p "$out"
+gh run download "$run" -n windows -D "$out/windows"
+[ -x vendor/tools/ffmpeg ] || scripts/ffmpeg.sh mac
+export RUNE_BUNDLE_SIGN_IDENTITY=${RUNE_BUNDLE_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/Apple Development/ {print $2; exit}')}
+rune bundle --format app-zip,dmg -o "$out/mac"
+
+IFS=. read -r a b c <<< "$v"; web=https://github.com/$repo/releases/download/v$v
+rune-update-sign manifest --app edithelp --artifact edithelp --channel stable --version "$v" --sequence $(( a * 1000000 + b * 1000 + c )) --notes "$notes" --key-file "$key" \
+  --from-bundle "$out/mac/edithelp.bundle.json@$web" --from-bundle "$out/windows/edithelp.bundle.json@$web" -o "$out/latest.json"
+files=("$out/latest.json"); for f in "$out"/mac/*.{zip,dmg} "$out"/windows/*.{zip,exe}; do [ -f "$f" ] && files+=("$f"); done
+printf '%s\n' "${files[@]}"
+# Hidden until every file is there, so nobody gets half a release.
+gh release create "v$v" "${files[@]}" --repo "$repo" --title "Edithelp $v" --notes "$notes" --draft
+gh release edit "v$v" --repo "$repo" --draft=false --latest
+echo "Version $v is out: https://github.com/$repo/releases/latest"

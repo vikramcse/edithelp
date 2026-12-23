@@ -1,28 +1,43 @@
 name: build
+# Mac is tested and packaged on the Mac it is developed on, and here only when asked: GitHub counts
+# Mac minutes ten times over for private projects.
 on: [push, workflow_dispatch]
 concurrency: { group: "build-${{ github.ref }}", cancel-in-progress: true }
+env: { RUNE: 6e57ad774e94b3409cd24ba138678b43e7e9ff5a }
+defaults: { run: { shell: bash } }
 jobs:
-  app:
+  test:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: macos-latest, ffmpeg: brew install ffmpeg, format: dmg }
-          - { os: windows-latest, ffmpeg: choco install ffmpeg -y, format: win-zip }
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["windows-latest", "macos-latest"]' || '["windows-latest"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
         with: { cache-on-failure: true }
-      - run: ${{ matrix.ffmpeg }}
+      - run: ${{ runner.os == 'Windows' && 'choco install ffmpeg -y --no-progress' || 'brew install ffmpeg' }}
       - run: cargo test --no-run
       # Each group on its own, so one that hangs or fails doesn't hide the others.
       - { if: "!cancelled()", timeout-minutes: 3, run: cargo test --lib }
       - { if: "!cancelled()", timeout-minutes: 8, run: cargo test --test engine -- --nocapture }
       - { if: "!cancelled()", timeout-minutes: 12, run: cargo test --test editor -- --nocapture }
       - { if: "!cancelled()", timeout-minutes: 3, run: cargo test --test live -- --nocapture }
-      - run: cargo install --git https://github.com/anomalyco/rune --rev 6e57ad774e94b3409cd24ba138678b43e7e9ff5a rune-cli
-      - run: rune bundle --format ${{ matrix.format }} -o dist
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with: { cache-on-failure: true }
+      - run: scripts/ffmpeg.sh windows
+      - run: |
+          cargo install --git https://github.com/anomalyco/rune --rev $RUNE rune-cli
+          cargo install --git https://github.com/anomalyco/rune --rev $RUNE rune-update --features manifest-sign --bin rune-update-sign
+      - run: rune bundle --format win-setup,win-zip -o dist
       - uses: actions/upload-artifact@v4
-        with: { name: "edithelp-${{ matrix.os }}", path: dist }
+        with: { name: windows, path: dist, if-no-files-found: error }
+      # Install an old version, let it update itself, and uninstall it.
+      - { timeout-minutes: 25, run: scripts/try-update.sh }

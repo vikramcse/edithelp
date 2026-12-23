@@ -93,9 +93,9 @@ fn home(k: &Kit, s: &Ed) -> El {
     }
     let mut page = col().w_full().h_full().min_h(0.0).fill(k.c.page).scroll(rune::ScrollSpec::default()).items_center()
         .child(col().w(780.0).pt(64.0).pb(48.0).gap(28.0)
-            .child(col().gap(6.0)
+            .child(row().w(748.0).items_center().child(col().grow(1.0).gap(6.0)
                 .child(text("What are you making?").font(big(k, 32.0)).color(k.c.text_base))
-                .child(text("Pick a shape. You can change it later.").font(sized(k.ty.ui, 16.0, 24.0)).color(k.c.text_muted)))
+                .child(text("Pick a shape. You can change it later.").font(sized(k.ty.ui, 16.0, 24.0)).color(k.c.text_muted))).children(newer(k, s)))
             .child(row().gap(20.0)
                 .child(card(Shape::Tall, 64.0, 114.0, "Reel or Short", "Instagram, TikTok, YouTube Shorts"))
                 .child(card(Shape::Wide, 150.0, 84.0, "YouTube video", "Wide, for YouTube and Facebook"))
@@ -110,6 +110,11 @@ fn home(k: &Kit, s: &Ed) -> El {
         page = page.child(el().w(780.0).padding(16.0).radius(12.0).fill(k.c.warning.bg).child(text(format!("The video tools (FFmpeg) aren't on this computer yet, so videos can't be opened. Install them with: {how}")).font(k.ty.ui).color(k.c.text_base).wrap()));
     }
     page
+}
+
+/// One button, only when a newer version is ready.
+fn newer(k: &Kit, s: &Ed) -> Option<El> {
+    s.newer.as_ref().map(|_| Button::new("Restart to update").control_size(ControlSize::Large).variant(ButtonVariant::Submit).on_press(Ed::restart).build(k).key("update").help("A new version is ready. Your work is saved first."))
 }
 
 fn deleting(k: &Kit, name: &str, layer: &mut Vec<El>) {
@@ -148,6 +153,7 @@ fn top(k: &Kit, s: &Ed) -> El {
         .child(el().grow(1.0))
         .child(SegmentedControl::new(&["Tall", "Wide", "Square"], at).label("Shape").on_pick(move |s: &mut Ed, i, _: &mut Tx| { s.edit(None, |p| p.shape = shapes[i]); }).build(k).key("shape"))
         .child(el().grow(1.0))
+        .children(newer(k, s))
         .child(button(k, &icons::SAVE, "Save video", ButtonVariant::Submit).on_press(Ed::start_save).build(k).key("save"))
 }
 

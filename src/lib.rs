@@ -12,6 +12,7 @@ pub mod online;
 pub mod preview;
 pub mod app;
 pub mod ui;
+pub mod update;
 pub mod youtube;
 
 use app::{Ed, data_dir};
@@ -22,10 +23,12 @@ pub fn spec() -> rune::AppSpec<Ed> {
         min_size: Some((1080.0, 700.0)),
         scenes: scenes::ALL,
         setup: Some(|s, waker| {
-            let _ = s.waker.set(waker);
+            let _ = s.waker.set(waker.clone());
+            if s.live { s.updates = Some(update::Updates::start(&s.data, waker)); }
         }),
         poll: Some(|s, now, tx| {
             let changed = s.tick(now);
+            if s.closing() { tx.quit(); }
             // Keep the playhead on screen while playing.
             if s.player.playing() && s.follow {
                 let x = 16.0 + s.player.time() as f32 * s.zoom;

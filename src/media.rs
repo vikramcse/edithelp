@@ -43,6 +43,8 @@ pub fn installed(tool: &str) -> Option<PathBuf> {
         dirs.push(dir.to_owned());
         dirs.push(dir.join("../Resources"));
         dirs.push(dir.join("resources"));
+        dirs.push(dir.join("tools"));
+        dirs.push(dir.join("../Resources/tools"));
     }
     // An app opened from the Dock doesn't see the terminal's PATH.
     dirs.extend(std::env::var_os("PATH").iter().flat_map(std::env::split_paths));

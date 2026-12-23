@@ -124,6 +124,9 @@ pub struct Ed {
     pub saved: usize,
     /// The saved video somebody asked to delete, until they say yes or no.
     pub deleting: Option<(PathBuf, String)>,
+    pub updates: Option<crate::update::Updates>,
+    /// A newer version that is ready to be used.
+    pub newer: Option<String>,
     pub take: Option<Take>,
     pub cutting: Option<Cutting>,
     cut_no: u64,
@@ -220,7 +223,7 @@ impl Ed {
             search_no: 0, fetching: HashSet::new(),
             tube: Tube { open: false, link: TextEdit::new(""), from: TextEdit::new(""), to: TextEdit::new(""), video: None, error: None, working: None, stop: Arc::default(), no: 0 },
             strips: HashMap::new(), bars: HashMap::new(), samples: HashMap::new(), samples_of: None,
-            recents: Vec::new(), listed: PAGE, saved: 0, deleting: None, take: None, cutting: None, cut_no: 0, drag: None, drop_over: false, note: None, note_until: 0.0, clock: 0.0, saving: None, quality: Quality::Best,
+            recents: Vec::new(), listed: PAGE, saved: 0, deleting: None, updates: None, newer: None, take: None, cutting: None, cut_no: 0, drag: None, drop_over: false, note: None, note_until: 0.0, clock: 0.0, saving: None, quality: Quality::Best,
             progress: Arc::default(), stop: Arc::default(), busy: 0, freesound: String::new(), dirty_since: None, seen_time: 0.0,
             follow: true, view_x: 0.0, view_w: 900.0, tx, rx, waker: Arc::default(), data, cut_buffer: None,
             stage: [560.0, 420.0], grab: (0.5, 0.5), trim_from: (0.0, 0.0), item_from: (0.0, 0.0), item_moved: false,
@@ -269,6 +272,11 @@ impl Ed {
         if (t - self.seen_time).abs() > 1e-6 { self.seen_time = t; changed = true; }
         if self.note.is_some() && now > self.note_until { self.note = None; changed = true; }
         if self.dirty_since.is_some_and(|d| now - d > 1.0) { self.save(); }
+        if let Some(u) = &mut self.updates && u.poll() {
+            self.newer = u.ready();
+            if u.failed() { self.warn("The new version couldn't be put in place. It will be tried again later."); }
+            changed = true;
+        }
         changed |= self.follow_take();
         changed |= self.follow_cutting();
         changed || self.saving == Some(Saving::Working)
@@ -278,6 +286,18 @@ impl Ed {
     pub fn restless(&self) -> bool {
         self.player.playing() || self.saving == Some(Saving::Working) || self.note.is_some() || self.dirty_since.is_some() || self.player.trying() || self.take.is_some() || self.cutting.is_some()
     }
+
+    /// Start again as the new version. Everything is saved first.
+    pub fn restart(&mut self) {
+        if self.saving == Some(Saving::Working) { self.say("Your video is still being saved. Restart when it has finished."); return; }
+        self.drop_take();
+        self.stop_cutting();
+        self.save();
+        self.say("Starting again with the new version…");
+        if let Some(u) = &mut self.updates { u.restart(); }
+    }
+    /// Whether the new version is waiting for this one to close.
+    pub fn closing(&mut self) -> bool { self.updates.as_mut().is_some_and(|u| u.quit_now()) }
 
     pub fn now(&self) -> f64 { self.clock }
 
