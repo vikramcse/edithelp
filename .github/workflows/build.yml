@@ -3,7 +3,7 @@ name: build
 # Mac minutes ten times over for private projects.
 on: [push, workflow_dispatch]
 concurrency: { group: "build-${{ github.ref }}", cancel-in-progress: true }
-env: { RUNE: 6e57ad774e94b3409cd24ba138678b43e7e9ff5a }
+env: { RUNE: 6e57ad774e94b3409cd24ba138678b43e7e9ff5a, CARGO_PROFILE_DEV_DEBUG: 0 }
 defaults: { run: { shell: bash } }
 jobs:
   test:
@@ -12,11 +12,11 @@ jobs:
       matrix:
         os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["windows-latest", "macos-latest"]' || '["windows-latest"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 50
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
-        with: { cache-on-failure: true }
+        with: { cache-on-failure: true, prefix-key: v1 }
       - run: ${{ runner.os == 'Windows' && 'choco install ffmpeg -y --no-progress' || 'brew install ffmpeg' }}
       - run: cargo test --no-run
       # Each group on its own, so one that hangs or fails doesn't hide the others.
@@ -24,6 +24,15 @@ jobs:
       - { if: "!cancelled()", timeout-minutes: 8, run: cargo test --test engine -- --nocapture }
       - { if: "!cancelled()", timeout-minutes: 12, run: cargo test --test editor -- --nocapture }
       - { if: "!cancelled()", timeout-minutes: 3, run: cargo test --test live -- --nocapture }
+      # The real YouTube. It often turns away computers in data centres, so this one can't fail the build: read it.
+      - { if: "!cancelled()", timeout-minutes: 5, continue-on-error: true, run: cargo test --test youtube -- --ignored --nocapture }
+      # Install an old version, let it update itself, and uninstall it. Here, because this job has already built most of it.
+      - { if: "!cancelled() && runner.os == 'Windows'", run: scripts/ffmpeg.sh windows }
+      - if: "!cancelled() && runner.os == 'Windows'"
+        run: |
+          cargo install --git https://github.com/anomalyco/rune --rev $RUNE rune-cli
+          cargo install --git https://github.com/anomalyco/rune --rev $RUNE rune-update --features manifest-sign --bin rune-update-sign
+      - { if: "!cancelled() && runner.os == 'Windows'", timeout-minutes: 20, run: scripts/try-update.sh }
 
   windows:
     runs-on: windows-latest
@@ -31,7 +40,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
-        with: { cache-on-failure: true }
+        with: { cache-on-failure: true, prefix-key: v1 }
       - run: scripts/ffmpeg.sh windows
       - run: |
           cargo install --git https://github.com/anomalyco/rune --rev $RUNE rune-cli
@@ -39,5 +48,3 @@ jobs:
       - run: rune bundle --format win-setup,win-zip -o dist
       - uses: actions/upload-artifact@v4
         with: { name: windows, path: dist, if-no-files-found: error }
-      # Install an old version, let it update itself, and uninstall it.
-      - { timeout-minutes: 25, run: scripts/try-update.sh }
