@@ -18,6 +18,13 @@ run=$(gh run list --commit "$(git rev-parse HEAD)" --workflow build --status suc
 
 out=dist/$v; rm -rf "$out"; mkdir -p "$out"
 gh run download "$run" -n windows -D "$out/windows"
+# The receipt names files the Windows way; here they are simply beside it.
+python3 - "$out/windows/edithelp.bundle.json" <<'P'
+import json, sys
+f = sys.argv[1]; d = json.load(open(f))
+for x in d["artifacts"]: x["path"] = x["path"].replace("\\", "/").rsplit("/", 1)[-1]
+json.dump(d, open(f, "w"), indent=2)
+P
 [ -x vendor/tools/ffmpeg ] || scripts/ffmpeg.sh mac
 export RUNE_BUNDLE_SIGN_IDENTITY=${RUNE_BUNDLE_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/Apple Development/ {print $2; exit}')}
 rune bundle --format app-zip,dmg -o "$out/mac"

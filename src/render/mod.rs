@@ -240,16 +240,17 @@ fn place_over(src: &Frame, back: &Frame, pose: Pose) -> Frame {
 fn soft_place(src: &Frame, w: usize, h: usize, pose: Pose) -> Frame {
     // A quarter of the size is plenty for something blurred.
     let (sw, sh) = ((w / 4).max(8), (h / 4).max(8));
-    let small = shrink(src, (src.w * sw / w).max(4), (src.h * sh / h).max(4));
-    let (mut seen, mut much) = (small.clone(), small.clone());
-    for ((s, m), px) in seen.data.chunks_exact_mut(4).zip(much.data.chunks_exact_mut(4)).zip(small.data.chunks_exact(4)) {
+    let (mut seen, mut much) = (src.clone(), src.clone());
+    for ((s, m), px) in seen.data.chunks_exact_mut(4).zip(much.data.chunks_exact_mut(4)).zip(src.data.chunks_exact(4)) {
         let keep = (1.0 - f32::from(px[3]) / 64.0).max(0.0);
         for i in 0..3 { s[i] = (f32::from(px[i]) * keep) as u8; m[i] = (255.0 * keep) as u8; }
         s[3] = 255;
         m[3] = 255;
     }
+    let little = |f: &Frame| shrink(f, (src.w * sw / w).max(4), (src.h * sh / h).max(4));
+    let (seen, much) = (little(&seen), little(&much));
     // Full of picture to the edges, whatever shape the clip is.
-    let k = (sw as f32 / small.w as f32).max(sh as f32 / small.h as f32).max(1.0);
+    let k = (sw as f32 / seen.w as f32).max(sh as f32 / seen.h as f32).max(1.0);
     let pose = Pose { zoom: pose.zoom * k, ..pose };
     let soft = |f: &Frame| blur(&place(f, sw, sh, Fit::Fill, pose), sh.max(sw) as f32 / 55.0);
     let (seen, much) = (soft(&seen), soft(&much));

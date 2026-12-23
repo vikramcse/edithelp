@@ -102,7 +102,7 @@ Trending songs are licensed for use *inside* Instagram and TikTok. We can't lega
 
 | Feature | When |
 |---|---|
-| Automatic captions, made on the computer, free, nothing uploaded | V1 |
+| Automatic captions, made on the computer, free, nothing uploaded | Later |
 | 12 caption styles, including word-by-word highlight, pop and karaoke | V1 |
 | Fix a wrong word by clicking it | V1 |
 | 25 animated text styles: hook, title, name tag, countdown, list, "Part 2" | V1 |
@@ -119,7 +119,7 @@ Trending songs are licensed for use *inside* Instagram and TikTok. We can't lega
 | Transitions | Cut, fade, slide, whip, zoom, flash, blur, spin, glitch, film burn (about 20) | Object wipe, match cut |
 | Looks | 25 colour looks, plus brightness, contrast, warmth, "Fix my colours" | Import LUT files, match two clips |
 | Style | Blur, glow, VHS, film grain, glitch, old film, black and white, vignette, RGB split, mirror, light leaks (about 30) | Cartoon, neon outline, clones, motion trails |
-| Cutout | Green screen; circle, heart and rectangle shapes | Remove background without a green screen, outline a person |
+| Cutout | Green screen; remove background without one (people only); circle, heart and rectangle shapes | Outline a person |
 | Stickers | Emoji, arrows, circles, subscribe and follow, GIFs | Stick to a moving object |
 | Voice | Clean up noise, louder and clearer, chipmunk, deep, robot, echo, phone | More voices |
 
@@ -201,16 +201,16 @@ Video length limits and exact bitrates get checked against each platform's own h
 
 ## 8. What exists, and what's next
 
-**Built:** the three shapes; add, cut, trim, reorder, copy, delete, undo; photos; speed; freeze; remove pauses; picture on top; green screen; 31 effects; 25 looks; 11 movements; 19 joins; 16 text styles with 13 animations; emoji; 15 one-click moments; 2 end cards; a clip, or only its sound, from a YouTube link; about 46 built-in sounds; online sound search; music that gets quieter under talking; captions from text she types; autosave; export in best and small sizes with credits and links to each site.
+**Built:** the three shapes; add, cut, trim, reorder, copy, delete, undo; photos; speed; freeze; remove pauses; picture on top; green screen; 31 effects; 25 looks; 11 movements; 19 joins; 16 text styles with 13 animations; emoji; 15 one-click moments; 2 end cards; a clip, or only its sound, from a YouTube link; about 46 built-in sounds; online sound search; music that gets quieter under talking; captions from text she types; recording a voice over the video; removing the background behind people, on both systems, without a green screen; deleting a video to the Trash; a dark look like professional editors; updates from GitHub Releases, with FFmpeg inside the app; autosave; export in best and small sizes with credits and links to each site.
 
 **Next, in this order:**
 
 1. She tries it. Anything she can't find gets moved or removed.
-2. Run it on a real Windows computer. `.github/workflows/build.yml` is ready for that but has never run.
-3. Put FFmpeg inside the app, using an LGPL build, so there is nothing else to install.
-4. Automatic captions with whisper.cpp.
-5. Record a voiceover. Send to phone with a QR code.
-6. Then the V2 features in section 4: beat cuts, templates, background removal, YouTube upload.
+2. Try it on a real Windows laptop. GitHub tests it on Windows after every push, but that computer has no microphone, camera chip or screen.
+3. Send to phone with a QR code.
+4. Then the V2 features in section 4: beat cuts, templates, YouTube upload.
+
+Automatic captions are left out for now, by choice.
 
 ## 9. Risks
 

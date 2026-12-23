@@ -27,7 +27,7 @@ mac)
 windows)
   build=autobuild-2026-11-30-12-45; name=ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1
   take "https://github.com/BtbN/FFmpeg-Builds/releases/download/$build/$name.zip" 6a8af335105d39a89a4314b03d913e5e2d37a54301ba3c88e9d4a02b04fdced7 "$work/$name.zip"
-  rm -rf "$work/$name"; unzip -q "$work/$name.zip" -d "$work"
+  rm -rf "$work/$name"; "$(cygpath "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$work/$name.zip")" -C "$(cygpath -w "$work")"
   cp "$work/$name"/bin/{ffmpeg,ffprobe}.exe "$work/$name"/bin/*.dll "$out/"
   cp "$work/$name/LICENSE.txt" "$out/LICENCE.txt"
   ;;

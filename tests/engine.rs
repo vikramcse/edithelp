@@ -188,3 +188,28 @@ fn hdr_phone_video_becomes_normal_colours() {
     assert!(f[0].abs_diff(f[1]) < 6 && f[1].abs_diff(f[2]) < 6, "grey stays grey: {f:?}");
     assert!((60..230).contains(&f[0]), "neither black nor blown out: {f:?}");
 }
+
+#[test]
+fn a_new_background_goes_behind_the_person_and_nothing_glows() {
+    // A red "person" in the middle of a blue room, and where that person is.
+    let make = |name: &str, back: &str, front: &str| assert!(ffmpeg().args(["-y", "-f", "lavfi", "-i", &format!("color=c={back}:s=360x640,drawbox=x=120:y=200:w=120:h=240:color={front}:t=fill"), "-frames:v", "1"]).arg(DIR.join(name)).status().unwrap().success());
+    make("room.png", "0x2040c0", "0xd02020");
+    make("who.png", "black", "white");
+    let mut p = Project::new("t", Shape::Tall);
+    p.clips.push(Clip { id: 1, path: DIR.join("room.png"), media: Media::Photo, width: 360, height: 640, to: 1.0, source_len: 1.0, cut: Some(Mask { path: DIR.join("who.png"), from: 0.0, to: 0.0 }), ..Default::default() });
+    let mut r = Renderer::new(360, 640);
+    let mut look = |p: &Project, x: usize, y: usize| { let f = r.frame(p, 0.5); let i = (y * f.w + x) * 4; [f.data[i], f.data[i + 1], f.data[i + 2]] };
+    let near = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) < 14);
+    let (red, blue) = ([0xd0, 0x20, 0x20], [0x20, 0x40, 0xc0]);
+    assert!(near(look(&p, 180, 320), red), "{:?}", look(&p, 180, 320));
+    for (x, y) in [(20, 20), (340, 620), (112, 320), (180, 190)] { assert!(near(look(&p, x, y), blue), "at {x},{y}: {:?}", look(&p, x, y)); }
+    p.clips[0].behind = Behind::Colour([10, 200, 30]);
+    assert!(near(look(&p, 180, 320), red) && near(look(&p, 20, 20), [10, 200, 30]));
+    p.clips[0].behind = Behind::Photo { path: DIR.join("photo.png"), width: 300, height: 400 };
+    assert!(near(look(&p, 180, 320), red) && !near(look(&p, 20, 20), blue));
+    // Turned and mirrored pictures keep the person in the right place.
+    p.clips[0].behind = Behind::Colour([0, 0, 0]);
+    p.clips[0].turn = 2;
+    p.clips[0].flip = true;
+    assert!(near(look(&p, 180, 320), red) && near(look(&p, 20, 20), [0, 0, 0]));
+}
