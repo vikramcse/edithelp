@@ -1,0 +1,290 @@
+//! Drives the real interface without a window: clicks, drags, typing and dropped files.
+
+use edithelp::app::*;
+use edithelp::media::{self, ffmpeg};
+use edithelp::project::*;
+use rune::{Env, Key, KeyEvent, Runtime};
+use std::path::PathBuf;
+use std::sync::LazyLock;
+
+static DIR: LazyLock<PathBuf> = LazyLock::new(|| {
+    let d = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("editor");
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let make = |name: &str, args: &[&str]| assert!(ffmpeg().arg("-y").args(args).arg(d.join(name)).status().unwrap().success());
+    make("Holiday.mp4", &["-f", "lavfi", "-i", "testsrc2=s=360x640:r=30:d=6", "-f", "lavfi", "-i", "aevalsrc='0.35*sin(2*PI*220*t)*(lt(t,2)+gt(t,4))':s=48000:d=6", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"]);
+    make("Beach.png", &["-f", "lavfi", "-i", "color=c=0x2060c0:s=300x400", "-frames:v", "1"]);
+    std::fs::write(d.join("notes.txt"), "not a video").unwrap();
+    d
+});
+
+struct Ui { rt: Runtime<Ed> }
+
+impl Ui {
+    fn new(name: &str) -> Ui {
+        let data = DIR.join(format!("data-{name}"));
+        let mut ui = Ui { rt: edithelp::spec().with_init(move || Ed::new(false, data)).headless_runtime((1320.0, 860.0), Env::new(false, 1.0)) };
+        ui.frames(3);
+        ui
+    }
+    fn editing(name: &str) -> Ui {
+        let mut ui = Ui::new(name);
+        ui.click("new-Reel or Short");
+        ui.drop(&["Holiday.mp4", "Beach.png"]);
+        ui
+    }
+    fn frames(&mut self, n: usize) {
+        for _ in 0..n {
+            self.rt.invalidate();
+            self.rt.frame(1.0 / 30.0);
+        }
+    }
+    fn at(&mut self, key: &str) -> (f32, f32) { self.rt.find(key).unwrap_or_else(|| panic!("nothing called {key:?} is on screen")) }
+    fn click(&mut self, key: &str) {
+        let (x, y) = self.at(key);
+        self.rt.pointer_move(x, y);
+        self.rt.pointer_down(x, y);
+        self.rt.pointer_up(x, y);
+        self.frames(3);
+    }
+    fn drag(&mut self, key: &str, dx: f32, dy: f32) {
+        let (x, y) = self.at(key);
+        self.rt.pointer_down(x, y);
+        for i in 1..=6 { let k = i as f32 / 6.0; self.rt.pointer_move(x + dx * k, y + dy * k); self.frames(1); }
+        self.rt.pointer_up(x + dx, y + dy);
+        self.frames(3);
+    }
+    fn key(&mut self, k: Key) {
+        self.rt.key(KeyEvent::from(k));
+        self.frames(2);
+    }
+    fn drop(&mut self, names: &[&str]) {
+        let v: Vec<PathBuf> = names.iter().map(|n| DIR.join(n)).collect();
+        self.rt.drop_files(v, Some((660.0, 300.0)));
+        self.frames(4);
+    }
+    fn p(&self) -> &Project { &self.rt.state.project }
+    fn note(&self) -> &str { self.rt.state.note.as_ref().map_or("", |n| n.0.as_str()) }
+}
+
+#[test]
+fn from_an_empty_start_to_a_finished_file() {
+    let mut ui = Ui::editing("whole");
+    assert_eq!(ui.p().clips.len(), 2);
+    assert!((ui.p().len() - 9.0).abs() < 0.1);
+    ui.click("tab-Moments");
+    ui.click("moment-Big laugh");
+    assert_eq!((ui.p().moments.len(), ui.p().sounds.len(), ui.p().words.len()), (1, 1, 1));
+    ui.click("save");
+    ui.click("quality-Small file");
+    let to = DIR.join("finished");
+    ui.rt.state.export_to(to.clone());
+    ui.frames(3);
+    let to = to.with_extension("mp4");
+    assert_eq!(ui.rt.state.saving, Some(Saving::Done(to.clone())));
+    let i = media::probe(&to).unwrap();
+    assert_eq!((i.width, i.height, i.has_audio), (720, 1280, true));
+    assert!((i.len - ui.p().len()).abs() < 0.1);
+    ui.click("save-done");
+    assert!(ui.rt.state.saving.is_none());
+}
+
+#[test]
+fn cutting_and_deleting_the_middle_then_undoing() {
+    let mut ui = Ui::editing("cut");
+    let start = ui.p().clone();
+    ui.rt.state.seek(2.0);
+    ui.click("tool-Cut");
+    ui.rt.state.seek(4.0);
+    ui.click("tool-Cut");
+    assert_eq!(ui.p().clips.len(), 4);
+    let middle = ui.p().clips[1].id;
+    ui.click(&format!("clip-{middle}"));
+    ui.click("tool-Delete");
+    assert_eq!(ui.p().clips.len(), 3);
+    assert!((ui.p().len() - 7.0).abs() < 0.1);
+    for _ in 0..3 { ui.click("tool-Undo"); }
+    assert_eq!(*ui.p(), start);
+}
+
+#[test]
+fn dragging_a_clip_changes_the_order_and_its_edge_changes_its_length() {
+    let mut ui = Ui::editing("drag");
+    let (a, b) = (ui.p().clips[0].id, ui.p().clips[1].id);
+    ui.drag(&format!("clip-{b}"), -900.0, 0.0);
+    assert_eq!(ui.p().clips.iter().map(|c| c.id).collect::<Vec<_>>(), [b, a]);
+    ui.click(&format!("clip-{a}"));
+    let zoom = ui.rt.state.zoom;
+    ui.drag(&format!("edge-{a}-right"), -2.0 * zoom, 0.0);
+    let c = ui.p().clips.iter().find(|c| c.id == a).unwrap();
+    assert!((c.len() - 4.0).abs() < 0.1, "{}", c.len());
+    ui.click("tool-Undo");
+    let c = ui.p().clips.iter().find(|c| c.id == a).unwrap();
+    assert!((c.len() - 6.0).abs() < 0.1, "one drag is one undo step");
+}
+
+#[test]
+fn words_can_be_added_typed_moved_and_styled() {
+    let mut ui = Ui::editing("words");
+    ui.click("tab-Words");
+    ui.click("style-Meme");
+    let id = ui.p().words[0].id;
+    assert_eq!(ui.p().words[0].style, "Meme");
+    ui.click("words");
+    ui.key(Key::Command('a'));
+    for c in ["C", "a", "k", "e"] { ui.key(Key::Text(c.into())); }
+    assert_eq!(ui.p().words[0].text, "Cake");
+    ui.click("anim-Typewriter");
+    assert_eq!(ui.p().words[0].anim, "Typewriter");
+    ui.rt.state.seek(1.5);
+    ui.frames(2);
+    let y = ui.p().words[0].y;
+    ui.drag(&format!("box-{id}"), 0.0, 120.0);
+    assert!(ui.p().words[0].y > y + 0.15, "{} to {}", y, ui.p().words[0].y);
+    assert_eq!(ui.p().words[0].x, 0.5, "it sticks to the middle");
+}
+
+#[test]
+fn sounds_are_found_added_and_dragged() {
+    let mut ui = Ui::editing("sounds");
+    ui.click("tab-Sounds");
+    ui.click("search");
+    for c in "laugh".chars() { ui.key(Key::Text(c.to_string())); }
+    ui.rt.state.seek(1.0);
+    ui.click("sound-Big laugh-add");
+    let id = ui.p().sounds[0].id;
+    assert!((ui.p().sounds[0].start - 1.0).abs() < 0.01);
+    let zoom = ui.rt.state.zoom;
+    ui.drag(&format!("item-{id}"), 1.6 * zoom, 0.0);
+    assert!((ui.p().sounds[0].start - 2.6).abs() < 0.06, "{}", ui.p().sounds[0].start);
+}
+
+#[test]
+fn effects_and_joins_apply_to_the_clip_that_was_clicked() {
+    let mut ui = Ui::editing("fx");
+    let b = ui.p().clips[1].id;
+    ui.click(&format!("clip-{b}"));
+    ui.click("tab-Effects");
+    ui.click("pick-fx:Dreamy glow");
+    assert_eq!((ui.p().clips[0].fx.as_str(), ui.p().clips[1].fx.as_str()), ("", "Dreamy glow"));
+    ui.rt.state.fx_tab = FxTab::Between;
+    ui.frames(3);
+    ui.click("pick-cut:Slide left");
+    assert_eq!(ui.p().clips[1].transition, "Slide left");
+    let t = ui.rt.state.player.time();
+    assert!(t > 6.0 && t < 6.5, "it shows the join: {t}");
+}
+
+#[test]
+fn pauses_go_with_one_click_and_captions_follow_the_talking() {
+    let mut ui = Ui::editing("pauses");
+    ui.rt.state.captions = rune::TextEdit::new("hello everyone welcome back to my kitchen\ntoday we make a mango cake");
+    ui.rt.state.add_captions();
+    ui.frames(2);
+    let w = &ui.p().words;
+    assert!(w.len() >= 3 && w.iter().all(|w| w.caption));
+    assert!(w.iter().all(|w| !(w.start > 2.3 && w.start < 3.8)), "none start in the silence: {:?}", w.iter().map(|w| w.start).collect::<Vec<_>>());
+    let a = ui.p().clips[0].id;
+    ui.click(&format!("clip-{a}"));
+    ui.click("pauses");
+    assert_eq!(ui.p().clips.len(), 3, "{}", ui.note());
+    assert!(ui.p().len() < 7.6);
+}
+
+#[test]
+fn an_end_card_goes_last_and_a_freeze_goes_in_where_the_line_is() {
+    let mut ui = Ui::editing("cards");
+    ui.rt.state.seek(3.0);
+    ui.click("tab-Add");
+    ui.click("card-The end");
+    assert_eq!(ui.p().clips.len(), 3);
+    assert!((ui.p().clip_start(2) - 9.0).abs() < 0.1 && (ui.p().words[0].start - 9.1).abs() < 0.1);
+    ui.rt.state.seek(1.0);
+    ui.click("tool-Freeze");
+    assert_eq!(ui.p().clips.len(), 5);
+    assert!((ui.p().words[0].start - 10.6).abs() < 0.1, "the card's words moved with it: {}", ui.p().words[0].start);
+}
+
+#[test]
+fn wrong_files_and_empty_projects_get_a_plain_explanation() {
+    let mut ui = Ui::new("wrong");
+    ui.click("new-YouTube video");
+    ui.click("tab-Moments");
+    ui.click("moment-Fail");
+    assert!(ui.note().contains("Add a video"), "{}", ui.note());
+    ui.drop(&["notes.txt", "Holiday.mp4"]);
+    assert!(ui.note().contains("notes.txt"), "{}", ui.note());
+    assert_eq!(ui.p().clips.len(), 1, "the good file still went in");
+}
+
+#[test]
+fn work_is_saved_and_can_be_carried_on_with() {
+    let mut ui = Ui::editing("save");
+    ui.click("tool-All my videos");
+    assert!(ui.rt.state.home);
+    assert_eq!(ui.rt.state.recents.len(), 1);
+    ui.click("recent-0");
+    assert_eq!(ui.p().clips.len(), 2);
+}
+
+/// Stands in for yt-dlp: answers like it, and hands over a file made here.
+#[cfg(unix)]
+fn pretend_youtube(ui: &Ui, licence: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let t = ui.rt.state.data.join("tools");
+    std::fs::create_dir_all(&t).unwrap();
+    let clip = DIR.join("Holiday.mp4");
+    let script = format!(r#"#!/bin/sh
+printf '%s\n' "$*" >> '{log}'
+case "$*" in
+  *--print*) echo '{{"title":"Cat: 100% funny","channel":"Cat Person","duration":90,"license":{licence},"is_live":false}}';;
+  *) while [ $# -gt 0 ]; do [ "$1" = -P ] && d="$2"; [ "$1" = -x ] && a=1; shift; done
+     if [ "$a" ]; then '{ff}' -v error -y -i '{clip}' -t 3 -vn "$d/clip.m4a"; else cp '{clip}' "$d/clip.mp4"; fi;;
+esac
+"#, log = t.join("log").display(), clip = clip.display(), ff = media::installed("ffmpeg").unwrap().display());
+    for (n, s) in [("yt-dlp", script.as_str()), ("deno", "#!/bin/sh\n")] {
+        std::fs::write(t.join(n), s).unwrap();
+        std::fs::set_permissions(t.join(n), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_clip_and_a_sound_come_in_from_a_youtube_link() {
+    let mut ui = Ui::editing("tube");
+    pretend_youtube(&ui, r#""Creative Commons Attribution license (reuse allowed)""#);
+    ui.click("tab-Add");
+    ui.click("tube-open");
+    ui.click("tube-link");
+    for c in "https://youtu.be/abcdefghijk?t=12".chars() { ui.key(Key::Text(c.to_string())); }
+    ui.click("tube-find");
+    assert_eq!(ui.rt.state.tube.error, None);
+    assert_eq!((ui.rt.state.tube.from.text.as_str(), ui.rt.state.tube.to.text.as_str()), ("0:12", "0:27"));
+    ui.click("tube-clip");
+    assert_eq!(ui.p().clips.len(), 3, "{:?}", ui.rt.state.tube.error);
+    assert!(ui.p().clips[2].name().starts_with("Cat 100 funny"));
+    ui.click("tab-Sounds");
+    ui.click("tube-sound");
+    assert_eq!(ui.p().sounds.len(), 1, "{:?}", ui.rt.state.tube.error);
+    assert_eq!(edithelp::export::credits(ui.p()), "\"Cat: 100% funny\" by Cat Person, CC BY, https://youtu.be/abcdefghijk");
+    let log = std::fs::read_to_string(ui.rt.state.data.join("tools/log")).unwrap();
+    assert!(log.contains("*12.00-27.00"), "only that part was asked for: {log}");
+}
+
+#[cfg(unix)]
+#[test]
+fn mistakes_with_youtube_links_are_explained() {
+    let mut ui = Ui::editing("tube-wrong");
+    pretend_youtube(&ui, "null");
+    ui.rt.state.tube.link = rune::TextEdit::new("https://example.com/watch?v=abcdefghijk");
+    ui.rt.state.tube_look();
+    assert!(ui.rt.state.tube.error.as_ref().unwrap().contains("Copy link"));
+    ui.rt.state.tube.link = rune::TextEdit::new("https://youtu.be/abcdefghijk");
+    ui.rt.state.tube_look();
+    assert!(!ui.rt.state.tube.video.as_ref().unwrap().free);
+    ui.rt.state.tube.from = rune::TextEdit::new("0:30");
+    ui.rt.state.tube.to = rune::TextEdit::new("0:20");
+    ui.rt.state.tube_get(false);
+    assert!(ui.rt.state.tube.error.as_ref().unwrap().contains("after the start"));
+    assert_eq!(ui.p().clips.len(), 2);
+}

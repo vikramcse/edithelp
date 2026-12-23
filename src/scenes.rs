@@ -1,0 +1,71 @@
+//! Ready-made states for taking pictures of the interface: `--snap out.png --scene editing`.
+//! They never touch a person's own projects.
+
+use crate::app::*;
+use crate::media::ffmpeg;
+use crate::project::*;
+use std::path::PathBuf;
+
+type Scene = (&'static str, fn(&mut Ed));
+pub const ALL: &[Scene] = &[
+    ("home", |s| fresh(s)),
+    ("empty", |s| { fresh(s); s.create(Shape::Tall); }),
+    ("editing", |s| { demo(s, Shape::Tall); s.select(None); s.tab = Tab::Moments; }),
+    ("sounds", |s| { demo(s, Shape::Tall); s.tab = Tab::Sounds; let id = s.project.sounds[0].id; s.select(Some((Kind::Sound, id))); }),
+    ("search", |s| { demo(s, Shape::Tall); s.tab = Tab::Sounds; s.search = rune::TextEdit::new("laugh"); s.online = Some(Ok(vec![crate::online::Found { title: "Audience laughing".into(), by: "Soundeffects4You".into(), secs: 12.0, url: "https://example.org/a.mp3".into(), credit: String::new(), site: "Openverse" }])); }),
+    ("words", |s| { demo(s, Shape::Tall); s.tab = Tab::Words; let id = s.project.words[0].id; s.select(Some((Kind::Words, id))); s.seek(0.9); }),
+    ("stickers", |s| { demo(s, Shape::Square); s.tab = Tab::Stickers; }),
+    ("effects", |s| { demo(s, Shape::Wide); s.tab = Tab::Effects; s.want_samples(); let id = s.project.clips[1].id; s.select(Some((Kind::Clip, id))); s.seek(3.4); }),
+    ("looks", |s| { demo(s, Shape::Tall); s.tab = Tab::Effects; s.fx_tab = FxTab::Looks; s.want_samples(); }),
+    ("between", |s| { demo(s, Shape::Tall); s.tab = Tab::Effects; s.fx_tab = FxTab::Between; let id = s.project.clips[1].id; s.select(Some((Kind::Clip, id))); s.want_samples(); }),
+    ("card", |s| { demo(s, Shape::Tall); s.add_card("The end"); }),
+    ("youtube", |s| {
+        demo(s, Shape::Tall);
+        s.tube.open = true;
+        s.tube.link = rune::TextEdit::new("https://youtu.be/aqz-KE-bpKQ");
+        s.tube.from = rune::TextEdit::new("1:00");
+        s.tube.to = rune::TextEdit::new("1:15");
+        s.tube.video = Some(crate::youtube::Video { id: "aqz-KE-bpKQ".into(), title: "Big Buck Bunny 60fps 4K - Official Blender Foundation Short Film".into(), by: "Blender".into(), secs: 635.0, free: true });
+    }),
+    ("saving", |s| { demo(s, Shape::Tall); s.start_save(); }),
+    ("saved", |s| { demo(s, Shape::Tall); s.add_builtin("Sitcom laugh"); s.saving = Some(Saving::Done("/Movies/My first reel.mp4".into())); }),
+];
+
+fn folder() -> PathBuf {
+    let d = std::env::temp_dir().join("edithelp-scenes");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+fn fresh(s: &mut Ed) {
+    let live = s.live;
+    // Each run gets its own, so several can run at once.
+    let data = folder().join(format!("data-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    *s = Ed::new(live, data);
+}
+
+/// A small finished-looking edit made from generated clips.
+pub fn demo(s: &mut Ed, shape: Shape) {
+    fresh(s);
+    let d = folder();
+    let make = |name: &str, args: &[&str]| {
+        let p = d.join(name);
+        if !p.is_file() { let _ = ffmpeg().arg("-y").args(args).arg(&p).status(); }
+        p
+    };
+    let talk = make("Cooking.mp4", &["-f", "lavfi", "-i", "gradients=s=720x1280:c0=0xffb36b:c1=0xd9466f:c2=0x4a2c7a:nb_colors=3:duration=5:speed=0.02:type=spiral", "-f", "lavfi", "-i", "aevalsrc='0.3*sin(2*PI*(180+40*sin(9*t))*t)*(0.4+0.6*abs(sin(5*t)))*(lt(t,2)+gt(t,3.1))':s=48000:d=5", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"]);
+    let photo = make("Garden.jpg", &["-f", "lavfi", "-i", "mandelbrot=s=1280x960:start_scale=0.6", "-frames:v", "1"]);
+    s.create(shape);
+    s.name = rune::TextEdit::new("My first reel");
+    s.rename();
+    s.import(vec![talk, photo], None, false);
+    s.edit(None, |p| { p.clips[0].to = 3.0; p.clips[1].to = 3.0; p.clips[1].transition = "Slide left".into(); });
+    s.seek(0.5);
+    s.add_words("Easy mango cake", "Comic", 0.2);
+    s.seek(1.6);
+    s.add_moment("Big laugh");
+    s.add_builtin("Happy ukulele");
+    s.seek(2.0);
+    s.fit_zoom();
+}

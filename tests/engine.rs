@@ -1,0 +1,190 @@
+//! The engine against real video files, made here with FFmpeg.
+
+use edithelp::audio::{Shelf, talking};
+use edithelp::export::{Quality, export};
+use edithelp::media::{self, Source, ffmpeg};
+use edithelp::project::*;
+use edithelp::render::Renderer;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+use std::sync::atomic::AtomicBool;
+
+static DIR: LazyLock<PathBuf> = LazyLock::new(|| {
+    let d = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("engine");
+    std::fs::create_dir_all(&d).unwrap();
+    let make = |name: &str, args: &[&str]| {
+        let ok = ffmpeg().arg("-y").args(args).arg(d.join(name)).status().unwrap().success();
+        assert!(ok, "FFmpeg couldn't make {name}");
+    };
+    // Every frame a little brighter than the last, so a picture says which frame it is.
+    make("count.mp4", &["-f", "lavfi", "-i", "color=black:s=64x64:r=30:d=4,geq=lum='round(16+N*1.8)':cb=128:cr=128", "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv420p"]);
+    make("talk.mp4", &["-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=6", "-f", "lavfi", "-i", "aevalsrc='0.35*sin(2*PI*220*t)*(lt(t,2)+gt(t,4))':s=48000:d=6", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"]);
+    make("photo.png", &["-f", "lavfi", "-i", "color=c=0x2060c0:s=300x400", "-frames:v", "1"]);
+    let ok = ffmpeg().args(["-y", "-display_rotation", "90", "-i"]).arg(d.join("talk.mp4")).args(["-c", "copy"]).arg(d.join("turned.mp4")).status().unwrap().success();
+    assert!(ok);
+    d
+});
+
+fn clip(p: &mut Project, name: &str) -> u64 {
+    let path = DIR.join(name);
+    let i = media::probe(&path).unwrap();
+    let id = p.fresh_id();
+    let len = if i.media == Some(Media::Photo) { 3.0 } else { i.len };
+    p.clips.push(Clip {
+        id, origin: id, path, media: i.media.unwrap(), width: i.width, height: i.height, has_audio: i.has_audio,
+        hdr: i.hdr, source_len: len, to: len, ..Default::default()
+    });
+    id
+}
+
+fn number(p: &Path, w: usize, h: usize, speed: f64, times: &[f64]) -> Vec<f64> {
+    let s = Source { path: p.to_owned(), media: Media::Video, turn: 0, flip: false, hdr: false, speed, w, h };
+    let mut r = media::Readers::default();
+    times.iter().map(|t| {
+        let f = r.get(1, &s, *t);
+        // Undo the video range: frame N was drawn at 16 + 1.8 N.
+        (f64::from(f.at(w / 2, h / 2)[0]) * 219.0 / 255.0) / 1.8
+    }).collect()
+}
+
+#[test]
+fn the_right_frame_is_shown_forwards_backwards_and_after_jumps() {
+    let p = DIR.join("count.mp4");
+    let times: Vec<f64> = [0u32, 1, 2, 3, 30, 31, 90, 10, 11, 5, 60, 119].iter().map(|n| f64::from(*n) / 30.0).collect();
+    for (t, got) in times.iter().zip(number(&p, 32, 32, 1.0, &times)) {
+        assert!((got - t * 30.0).abs() < 0.8, "asked for frame {} and got {got:.1}", t * 30.0);
+    }
+}
+
+#[test]
+fn fast_clips_skip_frames_evenly_and_the_end_holds() {
+    let p = DIR.join("count.mp4");
+    let times: Vec<f64> = (0..20).map(|n| 1.0 + f64::from(n) * 2.0 / 30.0).collect();
+    for (t, got) in times.iter().zip(number(&p, 32, 32, 2.0, &times)) {
+        assert!((got - t * 30.0).abs() < 1.3, "asked for frame {} and got {got:.1}", t * 30.0);
+    }
+    let end = number(&p, 32, 32, 1.0, &[3.9, 4.0, 4.5]);
+    assert!(end.iter().all(|n| *n > 115.0), "{end:?}");
+}
+
+#[test]
+fn phone_videos_stand_the_right_way_up() {
+    let i = media::probe(&DIR.join("turned.mp4")).unwrap();
+    assert_eq!((i.width, i.height), (360, 640));
+    let wide = media::probe(&DIR.join("talk.mp4")).unwrap();
+    assert_eq!((wide.width, wide.height, wide.has_audio, wide.hdr), (640, 360, true, false));
+    assert!(media::probe(&DIR.join("nothing.mp4")).is_err());
+}
+
+#[test]
+fn a_whole_project_becomes_the_video_it_shows() {
+    let mut p = Project::new("t", Shape::Tall);
+    clip(&mut p, "talk.mp4");
+    p.clips[0].to = 1.0;
+    let b = clip(&mut p, "photo.png");
+    let i = p.clip_index(b).unwrap();
+    p.clips[i].to = 1.0;
+    p.clips[i].transition = "Slide left".into();
+    p.clips[i].motion = "Slow zoom in".into();
+    let id = p.fresh_id();
+    p.words.push(Words { id, text: "Hello 😂".into(), start: 1.2, len: 0.7, ..Default::default() });
+    let id = p.fresh_id();
+    p.sounds.push(Sound { id, source: "builtin:Boom".into(), start: 1.3, len: 0.6, ..Default::default() });
+
+    let out = DIR.join("out.mp4");
+    let seen = std::sync::Mutex::new(Vec::new());
+    export(&p, &out, Quality::Small, &AtomicBool::new(false), |v| seen.lock().unwrap().push(v)).unwrap();
+    let i = media::probe(&out).unwrap();
+    assert_eq!((i.width, i.height, i.has_audio), (720, 1280, true));
+    assert!((i.len - 2.0).abs() < 0.05, "{}", i.len);
+    let seen = seen.into_inner().unwrap();
+    assert!(seen.windows(2).all(|w| w[0] <= w[1]) && seen.last() == Some(&1.0));
+
+    // The file must show what the editor showed.
+    let source = Source { path: out.clone(), media: Media::Video, turn: 0, flip: false, hdr: false, speed: 1.0, w: 180, h: 320 };
+    let mut files = media::Readers::default();
+    let mut r = Renderer::new(720, 1280);
+    for n in [3u32, 33, 40, 50] {
+        let t = f64::from(n) / 30.0;
+        let want = edithelp::render::shrink(&r.frame(&p, t), 180, 320);
+        let got = files.get(1, &source, t);
+        let off = want.data.iter().zip(&got.data).map(|(a, b)| f64::from(a.abs_diff(*b))).sum::<f64>() / want.data.len() as f64;
+        assert!(off < 5.0, "frame {n} differs by {off:.1}");
+    }
+    // The sound must be where it was put, and the untouched photo silent.
+    let a = media::decode_audio(&out, 0.0, 2.0, 1.0);
+    let loud = |x: f64, y: f64| a[(x * 48000.0) as usize * 2..(y * 48000.0) as usize * 2].iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    assert!(loud(0.2, 0.8) > 0.25 && loud(1.08, 1.25) < 0.03 && loud(1.35, 1.6) > 0.3, "{} {} {}", loud(0.2, 0.8), loud(1.08, 1.25), loud(1.35, 1.6));
+    assert!(!DIR.join("out.part.mp4").exists() && !DIR.join("out.part.f32").exists());
+}
+
+#[test]
+fn stopping_leaves_nothing_behind_and_missing_files_are_explained() {
+    let mut p = Project::new("t", Shape::Square);
+    clip(&mut p, "talk.mp4");
+    let out = DIR.join("stopped.mp4");
+    let e = export(&p, &out, Quality::Small, &AtomicBool::new(true), |_| ()).unwrap_err();
+    assert_eq!(e, "Stopped.");
+    assert!(!out.exists() && !DIR.join("stopped.part.mp4").exists());
+    p.clips[0].path = "/nowhere/holiday.mp4".into();
+    assert!(export(&p, &out, Quality::Small, &AtomicBool::new(false), |_| ()).unwrap_err().contains("holiday"));
+}
+
+#[test]
+fn the_pause_in_a_real_recording_is_found_and_removed() {
+    let mut p = Project::new("t", Shape::Wide);
+    let id = clip(&mut p, "talk.mp4");
+    let parts = talking(&media::decode_audio(&p.clips[0].path, 0.0, 6.0, 1.0), 0.0);
+    assert_eq!(parts.len(), 2, "{parts:?}");
+    p.keep_parts(id, &parts);
+    assert!((p.len() - 4.24).abs() < 0.15, "{}", p.len());
+    let m = Shelf::default().mix(&p, true);
+    assert_eq!(m.len() / 2, (p.len() * 48000.0).round() as usize);
+}
+
+#[test]
+fn faster_clips_keep_sound_and_picture_together() {
+    let mut p = Project::new("t", Shape::Wide);
+    clip(&mut p, "talk.mp4");
+    p.clips[0].speed = 2.0;
+    let m = Shelf::default().mix(&p, true);
+    let loud = |x: f64, y: f64| m[(x * 48000.0) as usize * 2..(y * 48000.0) as usize * 2].iter().fold(0.0f32, |a, v| a.max(v.abs()));
+    assert!((p.len() - 3.0).abs() < 0.05);
+    assert!(loud(0.2, 0.9) > 0.2 && loud(1.15, 1.85) < 0.03 && loud(2.15, 2.8) > 0.2);
+}
+
+#[test]
+fn best_quality_is_full_hd_in_every_shape() {
+    for (shape, w, h) in [(Shape::Tall, 1080, 1920), (Shape::Wide, 1920, 1080), (Shape::Square, 1080, 1080)] {
+        let mut p = Project { shape, ..Default::default() };
+        let id = clip(&mut p, "talk.mp4");
+        p.clips.iter_mut().find(|c| c.id == id).unwrap().to = 1.0;
+        let to = DIR.join(format!("best-{w}x{h}.mp4"));
+        export(&p, &to, Quality::Best, &AtomicBool::new(false), |_| {}).unwrap();
+        let i = media::probe(&to).unwrap();
+        assert_eq!((i.width, i.height, i.has_audio), (w, h, true));
+        assert!((i.len - 1.0).abs() < 0.1, "{}", i.len);
+    }
+}
+
+#[test]
+fn hdr_phone_video_becomes_normal_colours() {
+    // Mid grey as an iPhone stores it (HLG, wide colour): untouched it would look washed out.
+    let path = DIR.join("hdr.mp4");
+    let ok = ffmpeg().args(["-y", "-f", "lavfi", "-i", "color=c=gray:s=320x180:r=30:d=1", "-vf",
+        "scale=out_color_matrix=bt2020nc:out_range=tv,format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc",
+        "-c:v", "libx265", "-x265-params", "log-level=error", "-tag:v", "hvc1", "-color_primaries", "bt2020", "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc"]).arg(&path).status().unwrap().success();
+    assert!(ok);
+    let mut p = Project { shape: Shape::Wide, ..Default::default() };
+    clip(&mut p, "hdr.mp4");
+    assert!(p.clips[0].hdr, "it is recognised as HDR");
+    let to = DIR.join("from-hdr.mp4");
+    export(&p, &to, Quality::Small, &AtomicBool::new(false), |_| {}).unwrap();
+    let i = media::probe(&to).unwrap();
+    assert!(!i.hdr);
+    let s = Source { path: to, media: Media::Video, turn: 0, flip: false, hdr: false, speed: 1.0, w: 64, h: 36 };
+    let f = media::Readers::default().get(1, &s, 0.5).at(32, 18);
+    println!("HDR grey came out as {f:?}");
+    assert!(f[0].abs_diff(f[1]) < 6 && f[1].abs_diff(f[2]) < 6, "grey stays grey: {f:?}");
+    assert!((60..230).contains(&f[0]), "neither black nor blown out: {f:?}");
+}
