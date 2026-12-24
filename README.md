@@ -1,13 +1,57 @@
 # Edithelp
 
-A simple video editor for Reels, TikTok, Shorts and YouTube, for macOS and Windows. Written in Rust with [Rune](https://github.com/anomalyco/rune).
+A simple video editor for Reels, TikTok, Shorts and YouTube, on Mac and Windows. Made for people who have never edited a video: plain words, one obvious next step, and nothing can be lost.
 
-## Download it
+**[Download for Mac](https://github.com/vikramcse/edithelp/releases/latest/download/edithelp-macos-aarch64.dmg)** · **[Download for Windows](https://github.com/vikramcse/edithelp/releases/latest/download/edithelp-windows-x86_64-setup.exe)**
 
-Get the newest version from [the releases page](https://github.com/vikramcse/edithelp/releases/latest). After that it updates itself.
+![Editing a cake video: one-click moments on the left, the video in the middle, and the clips, words and sounds below](docs/screenshots/editing.jpg)
 
-- **Mac** (Apple Silicon, macOS 13.4 or newer): the `.dmg` file. Open it and drag Edithelp into Applications. If macOS won't open it, go to System Settings, Privacy & Security, Open Anyway.
-- **Windows** (64-bit): the file ending in `setup.exe`. If Windows warns about it, choose More info, Run anyway.
+## What it does
+
+**Edit**
+- Add videos and photos, then cut, trim, reorder, copy and freeze them. Undo as often as you like; everything saves by itself.
+- Tall, wide and square videos. Change the shape at any time.
+- Remove the pauses where nobody talks, in one click.
+- Change the speed, turn, flip, or put a photo or video on top.
+
+**Make it fun**
+- 15 one-click moments, such as "Wait, what?" and "Big laugh", that add the sound, the movement and the words together.
+- 31 effects, 25 colour looks, 11 movements and 19 ways to join two clips, shown on your own video.
+- 16 text styles with 13 animations, emoji stickers, and captions from words you type.
+
+**Sound**
+- Record your voice while the video plays.
+- 46 built-in sounds and tunes, and a search for more online.
+- Music gets quieter by itself when somebody talks.
+
+**Backgrounds**
+- Remove what is behind a person without a green screen, and put a blur, a colour or a photo there. It runs on your computer; nothing is uploaded.
+- Green screen clips work too.
+
+**Finish**
+- Bring in a clip, or only its sound, from a YouTube link. Use videos you have permission to use.
+- Save in best quality or as a small file for WhatsApp, with the credits written for you.
+- New versions download by themselves. Press "Restart to update" when it suits you.
+
+## Screenshots
+
+| | |
+|---|---|
+| ![The first screen, with three shapes to pick from](docs/screenshots/start.jpg) **Pick a shape and start** | ![Colour looks shown on the video itself](docs/screenshots/looks.jpg) **See each look on your own video** |
+| ![Text styles and animations](docs/screenshots/words.jpg) **Add words that move** | ![Built-in sounds and the record button](docs/screenshots/sounds.jpg) **Add sounds or record your voice** |
+
+## Install it
+
+- **Mac** (Apple Silicon, macOS 13.4 or newer): open the `.dmg` file and drag Edithelp into Applications. The first time, macOS will block it: go to System Settings, Privacy & Security, Open Anyway.
+- **Windows** (64-bit): open the `setup.exe` file. If Windows warns about it, choose More info, Run anyway.
+
+These warnings appear because the app isn't signed with a paid certificate. All versions are on [the releases page](https://github.com/vikramcse/edithelp/releases).
+
+---
+
+# For developers
+
+Written in Rust with [Rune](https://github.com/anomalyco/rune).
 
 ## Run it from the code
 
@@ -68,3 +112,5 @@ Releases are signed with the key in `~/.edithelp-release/signing-key`. Keep a co
 | `src/update.rs` | New versions |
 
 The model that finds people is credited in `assets/models/CREDITS.md`. Sound credits are in `assets/sounds/CREDITS.md`. Font licences are in `assets/fonts/`.
+
+The screenshots show "[Cake making](https://commons.wikimedia.org/wiki/File:Cake_making.webm)" by Adimora chidinma, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), shortened and slowed down, and "[Strawberry and mango cake](https://commons.wikimedia.org/wiki/File:Strawberry_and_mango_cake.jpg)" by King Dig Dug, CC0.
