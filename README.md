@@ -35,7 +35,7 @@ cargo run --release --example cutout -- clip.mp4 folder   # try background remov
 
 ```sh
 scripts/ffmpeg.sh mac          # or windows; once
-rune bundle --format dmg       # or win-setup on Windows
+rune bundle --format app       # or win-setup on Windows
 ```
 
 `rune` comes from the `rune-cli` crate in the Rune repository, at the revision in `Cargo.toml`. `rune-update-sign` comes from `rune-update` there, with the feature `manifest-sign`.

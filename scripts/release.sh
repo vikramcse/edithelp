@@ -27,7 +27,8 @@ json.dump(d, open(f, "w"), indent=2)
 P
 [ -x vendor/tools/ffmpeg ] || scripts/ffmpeg.sh mac
 export RUNE_BUNDLE_SIGN_IDENTITY=${RUNE_BUNDLE_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/Apple Development/ {print $2; exit}')}
-rune bundle --format app-zip,dmg -o "$out/mac"
+rune bundle --format app-zip -o "$out/mac"
+scripts/dmg.sh "$out/mac"/*.app.zip "$out/mac/edithelp-macos-aarch64.dmg"
 
 IFS=. read -r a b c <<< "$v"; web=https://github.com/$repo/releases/download/v$v
 rune-update-sign manifest --app edithelp --artifact edithelp --channel stable --version "$v" --sequence $(( a * 1000000 + b * 1000 + c )) --notes "$notes" --key-file "$key" \
