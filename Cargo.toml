@@ -25,6 +25,9 @@ sha2 = "0.10"
 # Runs the network that finds people. It is built into the app, so there is nothing to install.
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-native", "api-24"] }
 
+[build-dependencies]
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false, features = ["win-resources"] }
+
 # Video work is far too slow without optimisation, even while developing.
 [profile.dev]
 opt-level = 2

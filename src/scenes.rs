@@ -18,6 +18,11 @@ pub const ALL: &[Scene] = &[
     ("editing", |s| { demo(s, Shape::Tall); s.select(None); s.tab = Tab::Moments; }),
     ("sounds", |s| { demo(s, Shape::Tall); s.tab = Tab::Sounds; let id = s.project.sounds[0].id; s.select(Some((Kind::Sound, id))); }),
     ("muted", |s| { demo(s, Shape::Tall); s.mute_all(); s.tab = Tab::Sounds; let id = s.project.clips[0].id; s.select(Some((Kind::Clip, id))); }),
+    ("favourites", |s| {
+        demo(s, Shape::Tall);
+        for n in [1, 0] { let id = s.project.clips[n].id; s.select(Some((Kind::Clip, id))); s.toggle_favourite(); }
+        s.tab = Tab::Add;
+    }),
     ("search", |s| { demo(s, Shape::Tall); s.tab = Tab::Sounds; s.search = rune::TextEdit::new("laugh"); s.online = Some(Ok(vec![crate::online::Found { title: "Audience laughing".into(), by: "Soundeffects4You".into(), secs: 12.0, url: "https://example.org/a.mp3".into(), credit: String::new(), site: "Openverse" }])); }),
     ("words", |s| { demo(s, Shape::Tall); s.tab = Tab::Words; let id = s.project.words[0].id; s.select(Some((Kind::Words, id))); s.seek(0.9); }),
     ("stickers", |s| { demo(s, Shape::Square); s.tab = Tab::Stickers; }),

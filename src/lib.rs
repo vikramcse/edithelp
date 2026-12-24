@@ -8,6 +8,7 @@ pub mod cutout;
 pub mod record;
 pub mod sfx;
 pub mod export;
+pub mod favourites;
 pub mod online;
 pub mod preview;
 pub mod app;

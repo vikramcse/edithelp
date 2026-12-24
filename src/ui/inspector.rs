@@ -32,7 +32,7 @@ fn chip(k: &Kit, what: &'static str, name: &str, clear: impl Fn(&mut Ed) + 'stat
 pub fn inspector(k: &Kit, s: &Ed) -> El {
     let (title, body) = if let Some(c) = s.selected_clip() { (if c.media == Media::Photo { "Photo" } else { "Video clip" }, clip(k, s, c)) }
         else if let Some(w) = s.selected_words() { (if w.style == "Sticker" { "Sticker" } else if w.caption { "Captions" } else { "Words" }, words(k, s, w)) }
-        else if let Some(x) = s.selected_sound() { (match x.kind { SoundKind::Music => "Music", SoundKind::Voice => "Voice", SoundKind::Effect => "Sound" }, sound(k, x)) }
+        else if let Some(x) = s.selected_sound() { (match x.kind { SoundKind::Music => "Music", SoundKind::Voice => "Voice", SoundKind::Effect => "Sound" }, sound(k, x).children(star(k, s))) }
         else if let Some(m) = s.selected_moment() { ("Moment", moment(k, m)) }
         else if let Some(o) = s.selected_overlay() { ("On top", overlay(k, s, o)) }
         else {
@@ -46,9 +46,17 @@ pub fn inspector(k: &Kit, s: &Ed) -> El {
             .child(text(title).font(big(k, 18.0)).color(k.c.text_base).wrap().w(IN)).child(body))
 }
 
+/// Keeps this piece for other videos.
+fn star(k: &Kit, s: &Ed) -> Option<El> {
+    let on = s.is_favourite()?;
+    let (i, name) = if on { (&icons::STARRED, "In your favourites") } else { (&icons::STAR, "Save as a favourite") };
+    Some(Button::new(name).variant(ButtonVariant::Outline).control_size(ControlSize::Large).leading(icon(i, 18.0).color(if on { Color::srgb(PICKED) } else { k.c.icon_base }))
+        .on_press(Ed::toggle_favourite).build(k).w_full().key("star").help(if on { "Press to take it out" } else { "Use this piece again in another video" }))
+}
+
 fn clip(k: &Kit, s: &Ed, c: &Clip) -> El {
     let video = c.media == Media::Video;
-    let mut b = col().w_full().gap(16.0);
+    let mut b = col().w_full().gap(16.0).children(star(k, s));
     if video && c.has_audio {
         b = b.child(slide(k, "volume", "Loudness", c.loudness(), 0.0, 2.0, if c.loudness() < 0.005 { "Silent".into() } else { percent(c.volume) }, |s, v| s.clip(Some("volume"), false, |c| { c.volume = v; c.mute = false; })))
             .child(switch(k, "mute", "Mute this clip", "", c.mute, |s| s.clip(None, false, |c| c.mute = !c.mute)));

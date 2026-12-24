@@ -249,3 +249,22 @@ fn a_muted_clip_is_silent_but_the_music_is_not() {
     p.sounds.push(Sound { id: 9, source: "builtin:Boing".into(), len: 0.5, source_len: 0.5, volume: 1.0, ..Default::default() });
     assert!(loud(&p) > 0.1);
 }
+
+/// Windows shows the icon that is inside the program, so it has to really be there.
+#[cfg(windows)]
+#[test]
+fn the_windows_program_carries_its_icon() {
+    let ico = include_bytes!("../assets/win/icon.ico");
+    let exe = std::fs::read(env!("CARGO_BIN_EXE_edithelp")).unwrap();
+    for n in 0..usize::from(ico[4]) {
+        let e = &ico[6 + n * 16..22 + n * 16];
+        let num = |i: usize| u32::from_le_bytes(e[i..i + 4].try_into().unwrap()) as usize;
+        let pic = &ico[num(12)..num(12) + num(8)];
+        // Its first line of pixels may be empty, so compare all of it.
+        assert!(memchr(&exe, pic), "the {} pixel picture is missing", e[0]);
+    }
+}
+#[cfg(windows)]
+fn memchr(all: &[u8], part: &[u8]) -> bool {
+    all.windows(16).enumerate().any(|(i, w)| w == &part[..16] && all[i..].starts_with(part))
+}

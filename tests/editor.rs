@@ -404,3 +404,55 @@ fn clips_can_be_muted_one_at_a_time_or_all_together() {
     assert_eq!(muted(&ui), [false, false], "one press of Undo is enough");
     assert!(ui.p().clips.iter().all(|c| c.has_audio || !c.mute), "photos are left alone");
 }
+
+#[test]
+fn a_piece_kept_as_a_favourite_can_be_used_in_the_next_video() {
+    let mut ui = Ui::editing("favourite");
+    let id = ui.p().clips[0].id;
+    ui.rt.state.select(Some((Kind::Clip, id)));
+    ui.rt.state.clip(None, true, |c| { c.from = 1.0; c.to = 2.5; c.credit = "Thank Ann".into(); c.fx = "Blur".into(); });
+    ui.frames(3);
+    ui.click("star");
+    assert_eq!(ui.rt.state.is_favourite(), Some(true));
+    // Another part of the same file is another piece.
+    ui.rt.state.clip(None, true, |c| c.to = 2.0);
+    assert_eq!(ui.rt.state.is_favourite(), Some(false));
+
+    // A new video, after closing and opening the app.
+    let mut ui = Ui::new("favourite");
+    assert_eq!(ui.rt.state.favourites.len(), 1);
+    ui.click("new-YouTube video");
+    ui.click("fav-0-add");
+    let c = ui.p().clips[0].clone();
+    assert_eq!((c.from, c.to, c.credit.as_str(), c.fx.as_str()), (1.0, 2.5, "Thank Ann", ""));
+    assert_eq!(c.fit, Fit::Blur, "an upright clip in a wide video keeps its shape");
+    ui.click("fav-0-add");
+    assert!(ui.p().clips.len() == 2 && ui.p().clips[0].id != ui.p().clips[1].id);
+
+    // Taking it out leaves the videos that use it alone.
+    ui.click("fav-0-drop");
+    assert_eq!((ui.rt.state.favourites.len(), ui.p().clips.len()), (0, 2));
+    assert!(ui.rt.find("fav-0").is_none());
+    assert_eq!(Ui::new("favourite").rt.state.favourites.len(), 0);
+}
+
+#[test]
+fn a_sound_can_be_a_favourite_and_a_missing_file_is_explained() {
+    let mut ui = Ui::editing("favourite-sound");
+    let song = DIR.join("Song 0-50.m4a");
+    assert!(ffmpeg().args(["-y", "-f", "lavfi", "-i", "sine=d=5"]).arg(&song).status().unwrap().success());
+    ui.drop(&["Song 0-50.m4a"]);
+    ui.click("star");
+    assert_eq!((ui.rt.state.favourites.len(), ui.rt.state.favourites[0].name().as_str()), (1, "Song"));
+    ui.click("tab-Sounds");
+    ui.click("fav-0-add");
+    assert_eq!(ui.p().sounds.len(), 2);
+    // The app's own sounds are always there, so they have no star.
+    ui.rt.state.add_builtin("Boing");
+    ui.frames(3);
+    assert!(ui.rt.find("star").is_none());
+    std::fs::remove_file(&song).unwrap();
+    ui.click("fav-0-add");
+    assert!(ui.note().contains("isn't on this computer"), "{}", ui.note());
+    assert_eq!(ui.p().sounds.len(), 3);
+}

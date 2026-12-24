@@ -4,6 +4,7 @@
 use crate::audio::{self, Samples};
 use crate::cutout;
 use crate::export::{self, Quality};
+use crate::favourites::{self, Favourite};
 use crate::media::{self, Frame};
 use crate::online::{self, Found};
 use crate::preview::Player;
@@ -51,6 +52,7 @@ pub enum Done {
     Cut { no: u64, id: u64, of: PathBuf, result: Result<Mask, String> },
     Behind(u64, PathBuf, Result<media::Info, String>),
     Tube(u64, Result<youtube::Video, String>),
+    Heard(Samples),
     Tubed { no: u64, video: youtube::Video, sound: bool, result: Result<(PathBuf, media::Info), String> },
 }
 
@@ -114,6 +116,8 @@ pub struct Ed {
     search_no: u64,
     pub fetching: HashSet<String>,
     pub tube: Tube,
+    /// Pieces kept for other videos, newest first.
+    pub favourites: Vec<Favourite>,
     pub strips: HashMap<PathBuf, Vec<Pixels>>,
     pub bars: HashMap<String, Vec<f32>>,
     pub samples: HashMap<String, Pixels>,
@@ -166,6 +170,13 @@ enum Copied { Clip(Box<Clip>), Words(Words), Sound(Sound), Moment(Moment), Overl
 /// Saved videos shown at a time.
 const PAGE: usize = 12;
 pub const BIN: &str = if cfg!(windows) { "Recycle Bin" } else { "Trash" };
+
+/// A sideways video in an upright frame loses too much when cropped.
+fn fit_for(shape: Shape, w: u32, h: u32) -> Fit {
+    let s = shape.size();
+    let crop = (f64::from(w) / f64::from(h.max(1))) / (f64::from(s.0) / f64::from(s.1));
+    if (0.7..1.45).contains(&crop) { Fit::Fill } else { Fit::Blur }
+}
 
 /// Where projects live on each system.
 pub fn data_dir() -> PathBuf {
@@ -220,7 +231,7 @@ impl Ed {
             home: true, live, project: Project::default(), file: PathBuf::new(), history: History::default(), player: Player::new(live),
             sel: None, tab: Tab::Add, fx_tab: FxTab::Effects, zoom: 60.0, name: TextEdit::new(""), words: TextEdit::new(""),
             search: TextEdit::new(""), captions: TextEdit::new(""), key: TextEdit::new(""), show_captions: false, online: None, searching: false,
-            search_no: 0, fetching: HashSet::new(),
+            search_no: 0, fetching: HashSet::new(), favourites: favourites::load(&data),
             tube: Tube { open: false, link: TextEdit::new(""), from: TextEdit::new(""), to: TextEdit::new(""), video: None, error: None, working: None, stop: Arc::default(), no: 0 },
             strips: HashMap::new(), bars: HashMap::new(), samples: HashMap::new(), samples_of: None,
             recents: Vec::new(), listed: PAGE, saved: 0, deleting: None, updates: None, newer: None, take: None, cutting: None, cut_no: 0, drag: None, drop_over: false, note: None, note_until: 0.0, clock: 0.0, saving: None, quality: Quality::Best,
@@ -614,10 +625,7 @@ impl Ed {
                 }
                 Some(media) => {
                     let len = if media == Media::Photo { 3.0 } else { i.len };
-                    let shape = p.shape.size();
-                    // A sideways video in an upright frame loses too much when cropped.
-                    let crop = (f64::from(i.width) / f64::from(i.height)) / (f64::from(shape.0) / f64::from(shape.1));
-                    let fit = if (0.7..1.45).contains(&crop) { Fit::Fill } else { Fit::Blur };
+                    let fit = fit_for(p.shape, i.width, i.height);
                     let motion = if media == Media::Photo { "Slow zoom in".to_owned() } else { String::new() };
                     p.clips.push(Clip { id, origin: id, path, media, width: i.width, height: i.height, has_audio: i.has_audio, hdr: i.hdr, source_len: len, to: len, fit, motion, ..Default::default() });
                     (Kind::Clip, id)
@@ -767,6 +775,64 @@ impl Ed {
         self.tube.working = None;
     }
 
+    // ---- favourites ----
+
+    /// The selected clip or sound, as it would be kept.
+    fn to_keep(&self) -> Option<Favourite> {
+        self.selected_clip().map(Favourite::of_clip).or_else(|| self.selected_sound().and_then(Favourite::of_sound))
+    }
+    /// Whether the selected clip or sound is kept already. None when it can't be.
+    pub fn is_favourite(&self) -> Option<bool> { self.to_keep().map(|x| self.favourites.iter().any(|f| f.same(&x))) }
+    pub fn toggle_favourite(&mut self) {
+        let Some(x) = self.to_keep() else { return };
+        if let Some(i) = self.favourites.iter().position(|f| f.same(&x)) { self.drop_favourite(i); return; }
+        let place = if x.is_sound() { "Sounds" } else { "Add" };
+        self.favourites.insert(0, x);
+        if self.keep_favourites() { self.say(format!("Saved. Find it under {place}, in any video.")); }
+        self.fetch_pictures();
+    }
+    /// Forgets it. Videos that use it keep it, and so does the disk.
+    pub fn drop_favourite(&mut self, i: usize) {
+        if i >= self.favourites.len() { return; }
+        let f = self.favourites.remove(i);
+        if self.keep_favourites() { self.say(format!("\"{}\" is no longer a favourite.", f.name())); }
+    }
+    fn keep_favourites(&mut self) -> bool {
+        let ok = favourites::save(&self.data, &self.favourites).is_ok();
+        if !ok { self.warn("Your favourites couldn't be saved. Is the disk full?"); }
+        ok
+    }
+    pub fn add_favourite(&mut self, i: usize) {
+        let Some(f) = self.favourites.get(i).cloned() else { return };
+        if f.is_sound() && self.need_video() { return; }
+        if !f.path().is_file() { self.warn(format!("\"{}\" isn't on this computer any more. It may have been moved or deleted.", f.name())); return; }
+        match f {
+            Favourite::Clip(c) => {
+                let first = self.project.is_empty();
+                let id = self.edit(None, |p| {
+                    let id = p.fresh_id();
+                    let (w, h) = c.turned_size();
+                    p.clips.push(Clip { id, origin: id, fit: fit_for(p.shape, w, h), ..c });
+                    id
+                });
+                self.trim_music();
+                self.select(Some((Kind::Clip, id)));
+                if first { self.fit_zoom(); }
+                self.say("Clip added at the end. Drag it where you want it.");
+            }
+            Favourite::Sound(s) => {
+                let start = if s.kind == SoundKind::Music { 0.0 } else { self.player.time().min((self.project.len() - 0.2).max(0.0)) };
+                let id = self.edit(None, |p| { let id = p.fresh_id(); p.sounds.push(Sound { id, start, ..s }); id });
+                self.trim_music();
+                self.select(Some((Kind::Sound, id)));
+            }
+        }
+    }
+    pub fn hear_favourite(&mut self, i: usize) {
+        let Some(Favourite::Sound(s)) = self.favourites.get(i).cloned() else { return };
+        self.job(move || Done::Heard(Arc::new(media::decode_audio(Path::new(&s.source), s.from, s.len.min(12.0), 1.0))));
+    }
+
     pub fn add_card(&mut self, text: &str) { if !self.need_video() { self.card(text); } }
 
     pub fn add_moment(&mut self, name: &str) {
@@ -895,6 +961,7 @@ impl Ed {
     }
     fn fetch_pictures(&mut self) {
         let mut paths: Vec<PathBuf> = self.project.clips.iter().map(|c| c.path.clone()).chain(self.project.overlays.iter().map(|o| o.path.clone())).collect();
+        paths.extend(self.favourites.iter().filter(|f| !f.is_sound()).map(|f| f.path().to_owned()));
         paths.dedup();
         for p in paths { self.want_strip(&p); }
         let sources: Vec<String> = self.project.sounds.iter().map(|s| s.source.clone())
@@ -993,6 +1060,7 @@ impl Ed {
                     self.select(Some((Kind::Clip, new)));
                 }
             },
+            Done::Heard(s) => { self.player.pause(); self.player.try_sound(Some(s)); }
             Done::Captions(text, parts) => self.captioned(&text, &parts),
             Done::Tube(no, r) => if no == self.tube.no {
                 self.tube.working = None;
@@ -1018,7 +1086,7 @@ impl Ed {
                     Ok((path, i)) => {
                         self.imported(vec![(path, Ok(i))], None, false);
                         if let Some((Kind::Clip, id)) = self.sel && let Some(c) = self.project.clips.iter_mut().find(|c| c.id == id) { c.credit = video.credit(); }
-                        self.say("Clip added at the end. Drag it where you want it.");
+                        self.say("Clip added at the end. Press the star to keep it for other videos too.");
                     }
                 }
             },

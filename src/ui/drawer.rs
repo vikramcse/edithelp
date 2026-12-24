@@ -1,6 +1,7 @@
 //! The panel beside the tabs: everything that can be added.
 
 use super::*;
+use crate::favourites::Favourite;
 use crate::online::{Found, SITES};
 use crate::render::{MOTIONS, color::LOOKS, fx::FX, text::STYLES, transition::TRANSITIONS};
 use crate::sfx;
@@ -62,13 +63,35 @@ fn add(k: &Kit, s: &Ed) -> El {
         .child(button(k, &icons::ADD, "Videos, photos or music", ButtonVariant::Submit).on_press(|_: &mut Ed, tx: &mut Tx| choose_files(tx, false)).build(k).w_full().key("add-files"))
         .child(sub(k, "You can also drag files in from a folder."))
         .child(Button::new("Put a photo or video on top").control_size(ControlSize::Large).variant(ButtonVariant::Outline).on_press(|s: &mut Ed, tx: &mut Tx| if s.project.is_empty() { s.say("Add your main video first.") } else { choose_files(tx, true) }).build(k).w_full().key("add-top"))
-        .child(youtube(k, s, false))
-        .child(group(k, "End cards"));
+        .child(youtube(k, s, false));
+    let kept: Vec<_> = s.favourites.iter().enumerate().filter(|(_, f)| !f.is_sound()).collect();
+    if !kept.is_empty() { c = c.child(group(k, "Your favourites")); }
+    for (i, f) in kept { c = c.child(favourite(k, s, i, f)); }
+    c = c.child(group(k, "End cards"));
     for name in CARDS {
         c = c.child(row().key(format!("card-{name}")).w_full().h(44.0).px(14.0).items_center().radius(10.0).fill(k.c.layer_02).hover(k.c.hover).cursor(Cursor::Pointer).role("button").label(*name).focusable(true)
             .child(text(*name).font(sized(k.ty.ui_medium, 14.0, 20.0)).color(k.c.text_base).grow(1.0)).child(icon(&icons::PLUS, 16.0).color(k.c.icon_muted)).on_press(move |s: &mut Ed| s.add_card(name)));
     }
     c.child(sub(k, "You can change what a card says afterwards."))
+}
+
+/// A piece kept from another video: press it to add it to this one.
+fn favourite(k: &Kit, s: &Ed, i: usize, f: &Favourite) -> El {
+    let name = f.name();
+    let round = |key: &str, label: String, help: &'static str| el().key(format!("fav-{i}-{key}")).size(34.0, 34.0).center().radius(17.0).cursor(Cursor::Pointer).role("button").label(label).help(help).focusable(true);
+    let face = match f {
+        Favourite::Clip(c) => {
+            let strip = s.strips.get(&c.path).filter(|v| !v.is_empty());
+            let n = |v: &Vec<Pixels>| ((c.from / c.source_len.max(0.01)) * v.len() as f64) as usize;
+            thumb(strip.map(|v| &v[n(v).min(v.len() - 1)]), 44.0, 44.0, k)
+        }
+        Favourite::Sound(_) => round("hear", format!("Listen to {name}"), "Listen").hover(k.c.hover).child(icon(&icons::PLAY, 15.0).color(k.c.icon_base)).on_press(move |s: &mut Ed| s.hear_favourite(i)),
+    };
+    row().key(format!("fav-{i}")).w_full().h(56.0).px(6.0).gap(8.0).items_center().radius(10.0).fill(k.c.layer_02).child(face)
+        .child(col().grow(1.0).min_w(0.0).child(text(name.clone()).font(sized(k.ty.ui_medium, 14.0, 20.0)).color(k.c.text_base).max_lines(1).w(IN - 146.0))
+            .child(text(format!("{:.1} s", f.len())).font(k.ty.small).color(k.c.text_muted)))
+        .child(round("drop", format!("Take {name} out of your favourites"), "Take out of favourites").hover(k.c.hover).child(icon(&icons::STARRED, 17.0).color(Color::srgb(PICKED))).on_press(move |s: &mut Ed| s.drop_favourite(i)))
+        .child(round("add", format!("Add {name}"), "Add to the video").fill(Color::srgb(ACCENT)).child(icon(&icons::PLUS, 17.0).color(Color::srgb(0xFF_FFFF))).on_press(move |s: &mut Ed| s.add_favourite(i)))
 }
 
 fn line(k: &Kit, key: String, face: &str, name: &str, small: Option<String>, listen: impl Fn(&mut Ed) + 'static, put: impl Fn(&mut Ed) + 'static) -> El {
@@ -89,6 +112,9 @@ fn sounds(k: &Kit, s: &Ed) -> El {
     if let Some(on) = s.all_muted() {
         c = c.child(inspector::switch(k, "mute-all", "Mute all clips", "Only the music, voice and sounds you add are heard.", on, Ed::mute_all).pt(6.0));
     }
+    let kept: Vec<_> = s.favourites.iter().enumerate().filter(|(_, f)| f.is_sound() && f.name().to_lowercase().contains(&q.to_lowercase())).collect();
+    if !kept.is_empty() { c = c.child(group(k, "Your favourites")); }
+    for (i, f) in kept { c = c.child(favourite(k, s, i, f)); }
     if q.is_empty() {
         for g in sfx::GROUPS {
             c = c.child(group(k, g));
