@@ -59,29 +59,18 @@ Edithelp comes with an [MCP](https://modelcontextprotocol.io) server, so Claude,
 
 > Make a Reel from the clips in my Downloads called "beach". Cut the pauses, add a title and some happy music, and save it to my Desktop.
 
-It needs Edithelp 0.2.0 or newer, installed as above. The program to point your AI app at is:
+It needs Edithelp 0.2.0 or newer, installed as above and opened once. Then add it to your AI app:
 
-- **Mac:** `/Applications/Edithelp.app/Contents/MacOS/edithelp`
-- **Windows:** `C:\Users\YOU\AppData\Local\Programs\Edithelp\edithelp.exe`
+- **Claude Desktop:** [three steps](docs/mcp.md#claude-desktop)
+- **Cursor:** [add on a Mac](https://cursor.com/install-mcp?name=edithelp&config=eyJjb21tYW5kIjoiL0FwcGxpY2F0aW9ucy9FZGl0aGVscC5hcHAvQ29udGVudHMvTWFjT1MvZWRpdGhlbHAiLCJhcmdzIjpbIm1jcCJdfQ%3D%3D) or [on Windows](https://cursor.com/install-mcp?name=edithelp&config=eyJjb21tYW5kIjoiJHtlbnY6TE9DQUxBUFBEQVRBfVxcUHJvZ3JhbXNcXEVkaXRoZWxwXFxlZGl0aGVscC5leGUiLCJhcmdzIjpbIm1jcCJdfQ%3D%3D)
+- **VS Code:** [add on a Mac](https://vscode.dev/redirect/mcp/install?name=edithelp&config=%7B%22command%22%3A%22%2FApplications%2FEdithelp.app%2FContents%2FMacOS%2Fedithelp%22%2C%22args%22%3A%5B%22mcp%22%5D%7D) or [on Windows](https://vscode.dev/redirect/mcp/install?name=edithelp&config=%7B%22command%22%3A%22%24%7Benv%3ALOCALAPPDATA%7D%5C%5CPrograms%5C%5CEdithelp%5C%5Cedithelp.exe%22%2C%22args%22%3A%5B%22mcp%22%5D%7D)
+- **Claude Code**, on a Mac:
 
-**Claude Code**
+  ```sh
+  claude mcp add --scope user edithelp -- /Applications/Edithelp.app/Contents/MacOS/edithelp mcp
+  ```
 
-```sh
-claude mcp add --scope user edithelp -- /Applications/Edithelp.app/Contents/MacOS/edithelp mcp
-```
-
-**Claude Desktop, Cursor and most others**: add this to the app's MCP settings file (in Claude Desktop: Settings, Developer, Edit Config), then restart the app. On Windows, write each `\` in the path as `\\`.
-
-```json
-{
-  "mcpServers": {
-    "edithelp": {
-      "command": "/Applications/Edithelp.app/Contents/MacOS/edithelp",
-      "args": ["mcp"]
-    }
-  }
-}
-```
+**[The full guide](docs/mcp.md)** has the steps for these on Mac and Windows, and for ChatGPT desktop, Codex, Gemini CLI and other apps. It also has things to ask for, and what to do if it doesn't work.
 
 Good to know:
 
@@ -154,7 +143,7 @@ Releases are signed with the key in `~/.edithelp-release/signing-key`. Keep a co
 | `src/media.rs`, `src/export.rs` | FFmpeg: reading, writing |
 | `src/preview.rs` | Playback |
 | `src/record.rs` | Recording a voice |
-| `src/mcp/` | Editing by AI apps: the conversation, and the tools |
+| `src/mcp/` | Editing by AI apps: the conversation, and the tools. The guide for people is `docs/mcp.md` |
 | `src/cutout.rs` | Finding people, to remove what is behind them |
 | `src/smooth.rs` | Taking out shaky hands, and slow motion that flows |
 | `src/favourites.rs` | Clips and sounds kept for other videos |
