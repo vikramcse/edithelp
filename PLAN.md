@@ -206,7 +206,7 @@ Video length limits and exact bitrates get checked against each platform's own h
 **Next, in this order:**
 
 1. She tries it. Anything she can't find gets moved or removed.
-2. Try it on a real Windows laptop. GitHub tests it on Windows after every push, but that computer has no microphone, camera chip or screen.
+2. Try it on a real Windows laptop. GitHub tests it on Windows when you press Run workflow, but that computer has no microphone, camera chip or screen.
 3. Send to phone with a QR code.
 4. Then the V2 features in section 4: beat cuts, templates, YouTube upload.
 

@@ -38,7 +38,7 @@ rune bundle --format dmg       # or win-setup on Windows
 The app looks for new versions in the public GitHub repository named in `src/update.rs`, downloads them quietly, and shows "Restart to update". The source code stays private.
 
 1. Raise `version` in `Cargo.toml`, commit and push.
-2. Wait for GitHub to finish building it for Windows.
+2. Build it for Windows: on GitHub, Actions, build, Run workflow (or `gh workflow run build`). It never starts by itself. Wait for it to finish.
 3. `scripts/release.sh "What is new"`
 
 Releases are signed with the key in `~/.edithelp-release/signing-key`. Keep a copy somewhere safe and never share it: without it, installed apps refuse every new version.

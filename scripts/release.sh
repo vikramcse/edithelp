@@ -1,7 +1,7 @@
 #!/bin/bash
 # Publishes the version in Cargo.toml to everybody who has the app: scripts/release.sh "What is new"
 #
-# Before: raise `version` in Cargo.toml, commit, push, and wait for GitHub to finish building.
+# Before: raise `version` in Cargo.toml, commit, push, run `gh workflow run build`, and wait for it to finish.
 # Needs `rune` and `rune-update-sign` on PATH, and the signing key in ~/.edithelp-release.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -14,7 +14,7 @@ v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 gh repo view "$repo" --json visibility -q .visibility | grep -qx PUBLIC || stop "$repo must exist and be public, or the app can't read it."
 gh release view "v$v" --repo "$repo" >/dev/null 2>&1 && stop "Version $v is already out. Raise it in Cargo.toml."
 run=$(gh run list --commit "$(git rev-parse HEAD)" --workflow build --status success --limit 1 --json databaseId -q '.[0].databaseId')
-[ -n "$run" ] || stop "GitHub hasn't finished building this commit for Windows, or it failed. Look at: gh run list"
+[ -n "$run" ] || stop "GitHub has no finished build of this commit for Windows. Start one with: gh workflow run build --ref $(git branch --show-current)   See how it went with: gh run list"
 
 out=dist/$v; rm -rf "$out"; mkdir -p "$out"
 gh run download "$run" -n windows -D "$out/windows"
