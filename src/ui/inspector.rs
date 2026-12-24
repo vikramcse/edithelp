@@ -76,6 +76,11 @@ fn clip(k: &Kit, s: &Ed, c: &Clip) -> El {
     let at = fits.iter().position(|f| *f == c.fit);
     b = b.child(col().gap(6.0).child(section(k, "Fit to the screen")).child(SegmentedControl::new(&["Fill", "Blur", "Black"], at).label("Fit").width(Some(IN)).on_pick(move |s: &mut Ed, i, _: &mut Tx| s.clip(None, false, |c| c.fit = fits[i])).build(k).key("fit"))
         .child(row().gap(8.0).child(named(k, &icons::TURN, "Turn", true, |s| s.clip(None, false, |c| c.turn = (c.turn + 1) % 4))).child(named(k, &icons::FLIP, "Flip", true, |s| s.clip(None, false, |c| c.flip = !c.flip)))));
+    if video && c.cut.is_none() {
+        let mut flow = col().w_full().gap(10.0).child(switch(k, "smooth", "Make it smooth", "Takes out shaky hands, and makes slow motion flow.", c.smooth.is_some(), Ed::make_smooth));
+        if let Some(p) = s.smooth_progress(c.id) { flow = flow.child(waiting(k, "Making it smooth", p)); }
+        b = b.child(flow);
+    }
     b = b.child(background(k, s, c));
     let mut on = col().w_full().gap(6.0);
     let mut any = false;
@@ -111,6 +116,12 @@ fn words(k: &Kit, s: &Ed, w: &Words) -> El {
         let mut styles = row().w_full().flex_wrap().gap(6.0);
         for st in STYLES.iter().filter(|s| s.name != "Sticker") { styles = styles.child(pill(k, "look", st.name, w.style == st.name, |s| s.word(None, |w| w.style = st.name.into()))); }
         b = b.child(col().gap(8.0).child(section(k, "Style")).child(styles));
+        let mut inks = row().w_full().flex_wrap().gap(8.0)
+            .child(pill(k, "ink", "As the style", w.colour.is_none(), |s| s.word(None, |w| w.colour = None)));
+        for (name, v) in INKS {
+            inks = inks.child(dot(k, "ink", name, *v, w.colour == Some(*v), move |s| s.word(None, |w| w.colour = Some(*v))));
+        }
+        b = b.child(col().gap(8.0).child(section(k, "Colour")).child(inks));
     }
     b
 }
@@ -147,17 +158,17 @@ fn moment(k: &Kit, m: &Moment) -> El {
     b.child(text("Open Effects to swap these. The sound and words can be clicked and changed on their own.").font(k.ty.ui).color(k.c.text_muted).wrap().w(IN))
 }
 
-/// How far finding the people has come.
-fn waiting(k: &Kit, p: f32) -> El {
+/// How far slow work has come.
+fn waiting(k: &Kit, what: &str, p: f32) -> El {
     col().w_full().gap(8.0).child(Progress::new(Some(p)).build(k))
-        .child(text(format!("Finding the person… {}%. You can carry on editing.", (p * 100.0) as u32)).font(k.ty.ui).color(k.c.text_muted).wrap().w(IN).key("cut-wait"))
+        .child(text(format!("{what}… {}%. You can carry on editing.", (p * 100.0) as u32)).font(k.ty.ui).color(k.c.text_muted).wrap().w(IN).key("cut-wait"))
 }
 
 /// Taking away what is behind the people, and what to put there.
 fn background(k: &Kit, s: &Ed, x: &Clip) -> El {
     let mut b = col().w_full().gap(10.0).child(switch(k, "cut-out", "Remove background", if x.cut.is_some() { "" } else { "Keeps the person and changes what is behind them. No green screen needed." }, x.cut.is_some(), Ed::cut_out));
     if x.cut.is_none() { return b; }
-    if let Some(p) = s.cut_progress(x.id) { b = b.child(waiting(k, p)); }
+    if let Some(p) = s.cut_progress(x.id) { b = b.child(waiting(k, "Finding the person", p)); }
     let photo = matches!(x.behind, Behind::Photo { .. });
     b = b.child(section(k, "Behind the person")).child(row().w_full().flex_wrap().gap(6.0)
         .child(pill(k, "behind", "Blur", x.behind == Behind::Blur, |s| s.behind(Behind::Blur)))
@@ -173,19 +184,24 @@ fn background(k: &Kit, s: &Ed, x: &Clip) -> El {
             })));
     let mut colours = row().w_full().gap(8.0);
     for (name, v) in COLOURS {
-        let on = x.behind == Behind::Colour(*v);
-        let u = u32::from_be_bytes([0, v[0], v[1], v[2]]);
-        colours = colours.child(el().key(format!("behind-{name}")).size(28.0, 28.0).radius(14.0).fill(c(u)).border(if on { 3.0 } else { 1.0 }, if on { c(PICKED) } else { k.c.border_base }).cursor(Cursor::Pointer).role("button").label(*name).help(*name).a11y_selected(on).focusable(true)
-            .on_press(move |s: &mut Ed| s.behind(Behind::Colour(*v))));
+        colours = colours.child(dot(k, "behind", name, *v, x.behind == Behind::Colour(*v), move |s| s.behind(Behind::Colour(*v))));
     }
     b.child(colours)
 }
 
+/// A round colour to press.
+fn dot(k: &Kit, group: &str, name: &'static str, v: [u8; 3], on: bool, f: impl Fn(&mut Ed) + 'static) -> El {
+    el().key(format!("{group}-{name}")).size(28.0, 28.0).radius(14.0).fill(c(u32::from_be_bytes([0, v[0], v[1], v[2]]))).border(if on { 3.0 } else { 1.0 }, if on { c(PICKED) } else { k.c.border_base }).cursor(Cursor::Pointer).role("button").label(name).help(name).a11y_selected(on).focusable(true)
+        .on_press(move |s: &mut Ed| f(s))
+}
+
+/// Colours for words that read well over video.
+const INKS: &[(&str, [u8; 3])] = &[("White", [255, 255, 255]), ("Black", [20, 18, 24]), ("Saffron", [255, 153, 51]), ("Yellow", [255, 214, 10]), ("Red", [255, 69, 58]), ("Pink", [255, 105, 160]), ("Purple", [175, 110, 255]), ("Blue", [70, 150, 255]), ("Green", [52, 199, 89])];
 const COLOURS: &[(&str, [u8; 3])] = &[("White", [255, 255, 255]), ("Black", [0, 0, 0]), ("Cream", [245, 232, 208]), ("Pink", [248, 187, 208]), ("Yellow", [255, 213, 79]), ("Green", [102, 187, 106]), ("Blue", [66, 133, 244])];
 
 fn overlay(k: &Kit, s: &Ed, o: &Overlay) -> El {
     let mut cut = col().w_full().gap(10.0).child(switch(k, "cut-out", "Remove background", "Keeps only the person. No green screen needed.", o.cut.is_some(), Ed::cut_out));
-    if let Some(p) = s.cut_progress(o.id) { cut = cut.child(waiting(k, p)); }
+    if let Some(p) = s.cut_progress(o.id) { cut = cut.child(waiting(k, "Finding the person", p)); }
     col().w_full().gap(16.0)
         .child(slide(k, "top-size", "Size", o.scale, 0.1, 1.5, percent(o.scale), |s, v| s.overlay(Some("top-size"), |o| o.scale = v)))
         .child(switch(k, "round", "Make it round", "", o.round, |s| s.overlay(None, |o| o.round = !o.round)))

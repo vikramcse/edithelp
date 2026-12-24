@@ -18,6 +18,8 @@ pub struct Style {
     fill: [u8; 3],
     /// Bottom colour, for a gradient.
     fill2: Option<[u8; 3]>,
+    /// Between the two, in clear bands instead of a gradient.
+    band: Option<[u8; 3]>,
     /// Outline colour and width (share of the letter size).
     edge: Option<([u8; 3], f32)>,
     /// Box behind the words, with opacity.
@@ -29,10 +31,13 @@ pub struct Style {
 }
 
 const BASE: Style = Style {
-    name: "", font: "Poppins", weight: 800, caps: false, size: 1.0, fill: [255; 3], fill2: None, edge: None,
+    name: "", font: "Poppins", weight: 800, caps: false, size: 1.0, fill: [255; 3], fill2: None, band: None, edge: None,
     back: None, glow: None, shadow: 0.0, hot: [255, 214, 10],
 };
 const INK: [u8; 3] = [16, 14, 20];
+/// The orange and green of the Indian flag, bright enough to read over video.
+pub const SAFFRON: [u8; 3] = [255, 153, 51];
+pub const GREEN: [u8; 3] = [30, 170, 60];
 
 pub const STYLES: &[Style] = &[
     Style { name: "Bold", edge: Some((INK, 0.075)), shadow: 0.35, ..BASE },
@@ -47,6 +52,8 @@ pub const STYLES: &[Style] = &[
     Style { name: "Fancy", font: "Pacifico", weight: 400, size: 1.15, shadow: 0.6, ..BASE },
     Style { name: "Marker", font: "Permanent Marker", weight: 400, size: 1.1, edge: Some((INK, 0.05)), ..BASE },
     Style { name: "Movie", font: "Bebas Neue", weight: 400, caps: true, size: 1.4, fill: [246, 240, 226], shadow: 0.6, ..BASE },
+    Style { name: "Headline", font: "Bebas Neue", weight: 400, caps: true, size: 1.5, edge: Some((INK, 0.035)), shadow: 1.0, ..BASE },
+    Style { name: "Tricolour", font: "Anton", weight: 400, caps: true, size: 1.4, fill: SAFFRON, band: Some([255; 3]), fill2: Some(GREEN), edge: Some((INK, 0.05)), shadow: 0.9, ..BASE },
     Style { name: "Neon pink", font: "Pacifico", weight: 400, size: 1.1, fill: [255, 236, 246], glow: Some([255, 30, 140]), ..BASE },
     Style { name: "Neon blue", weight: 600, fill: [232, 250, 255], glow: Some([0, 150, 255]), ..BASE },
     Style { name: "Sunset", fill: [255, 214, 90], fill2: Some([255, 74, 110]), edge: Some(([255; 3], 0.06)), shadow: 0.4, hot: [90, 60, 240], ..BASE },
@@ -180,7 +187,7 @@ fn over(f: &mut Frame, i: usize, c: [f32; 3], a: f32) {
     px[3] = (f32::from(px[3]) * (1.0 - a) + 255.0 * a + 0.5) as u8;
 }
 
-fn build(text: &str, s: &Style, em: f32, wrap: f32, letters: bool) -> Block {
+fn build(text: &str, s: &Style, colour: Option<[u8; 3]>, em: f32, wrap: f32, letters: bool) -> Block {
     let text = if s.caps { text.to_uppercase() } else { text.to_owned() };
     let mut ty = TYPE.lock().unwrap_or_else(|e| e.into_inner());
     let Type { fonts, ink } = &mut *ty;
@@ -194,7 +201,9 @@ fn build(text: &str, s: &Style, em: f32, wrap: f32, letters: bool) -> Block {
     struct Piece { glyphs: Vec<(i32, i32, cosmic_text::CacheKey)> }
     let mut pieces: Vec<Piece> = Vec::new();
     let (mut left, mut right, mut bottom) = (f32::MAX, 0.0f32, 0.0f32);
+    let mut lines = Vec::new();
     for run in b.layout_runs() {
+        lines.push(run.line_y);
         let mut last = usize::MAX;
         let mut gap = true;
         for g in run.glyphs {
@@ -214,6 +223,8 @@ fn build(text: &str, s: &Style, em: f32, wrap: f32, letters: bool) -> Block {
         return Block { w: 1.0, h: 1.0, back: None, units: Vec::new(), pad: 0.0 };
     }
     let (w, h) = (right - left, bottom);
+    // The line a point of a letter stands on.
+    let line_of = |y: f32| lines.iter().copied().find(|l| y <= *l).or(lines.last().copied()).unwrap_or(0.0);
 
     let edge = s.edge.map_or(0.0, |(_, k)| k * em);
     let soft = if s.glow.is_some() { em * 0.22 } else if s.shadow > 0.0 { em * 0.09 } else { 0.0 };
@@ -256,8 +267,20 @@ fn build(text: &str, s: &Style, em: f32, wrap: f32, letters: bool) -> Block {
                             mask[at] = mask[at].max(a);
                             let t = ((at / uw) as f32 + y0 as f32) / em;
                             let t = (t.rem_euclid(1.22) - 0.25).clamp(0.0, 0.8) / 0.8;
-                            let to = s.fill2.unwrap_or(s.fill);
-                            let c = std::array::from_fn(|k| f32::from(s.fill[k]) * (1.0 - t) + f32::from(to[k]) * t);
+                            let mix = |a: [u8; 3], b: [u8; 3], t: f32| -> [f32; 3] { std::array::from_fn(|k| f32::from(a[k]) * (1.0 - t) + f32::from(b[k]) * t) };
+                            let c = match (colour, s.band) {
+                                (Some(c), _) => c.map(f32::from),
+                                (None, Some(mid)) => {
+                                    // Thirds of a capital letter, which stands on the line and is about 0.86 tall.
+                                    let up = (line_of(*y as f32 + j as f32) - (*y as f32 + j as f32)) / em;
+                                    let t = 1.0 - (up / 0.86).clamp(0.0, 1.0);
+                                    let step = |at: f32| super::smooth((t - at) / 0.05 + 0.5);
+                                    let top = mix(s.fill, mid, step(0.333));
+                                    let low = s.fill2.unwrap_or(s.fill);
+                                    std::array::from_fn(|k| top[k] + (f32::from(low[k]) - top[k]) * step(0.667))
+                                }
+                                (None, None) => mix(s.fill, s.fill2.unwrap_or(s.fill), t),
+                            };
                             over(&mut fill, at, c, a);
                             over(&mut hot, at, s.hot.map(f32::from), a);
                         }
@@ -346,9 +369,9 @@ impl Letters {
         let s = style(&w.style);
         let em = (f.w.min(f.h) as f32 * 0.085 * s.size * w.size).max(4.0);
         let letters = w.anim == "Typewriter";
-        let key = format!("{}|{}|{em:.1}|{letters}|{}", w.text, s.name, f.w);
+        let key = format!("{}|{}|{:?}|{em:.1}|{letters}|{}", w.text, s.name, w.colour, f.w);
         if self.kept.len() > 160 { self.kept.clear(); }
-        let block = self.kept.entry(key).or_insert_with(|| Arc::new(build(&w.text, s, em, f.w as f32 * 0.9, letters))).clone();
+        let block = self.kept.entry(key).or_insert_with(|| Arc::new(build(&w.text, s, w.colour, em, f.w as f32 * 0.9, letters))).clone();
 
         let (cx, cy) = (w.x * f.w as f32, w.y * f.h as f32);
         let (left, top) = ((cx - block.w / 2.0).round(), (cy - block.h / 2.0).round());

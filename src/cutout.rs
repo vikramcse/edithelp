@@ -87,14 +87,16 @@ fn unturn(v: &[u8], w: usize, h: usize, turn: u8) -> (Vec<u8>, usize, usize) {
 }
 
 /// Which file, whichever part of it: its place, size, date and turn.
-fn key(j: &Job) -> String {
+fn key(j: &Job) -> String { key_of(&j.path, j.turn) }
+
+pub(crate) fn key_of(path: &Path, turn: u8) -> String {
     let mut h = Sha256::new();
-    h.update(j.path.to_string_lossy().as_bytes());
-    if let Ok(m) = j.path.metadata() {
+    h.update(path.to_string_lossy().as_bytes());
+    if let Ok(m) = path.metadata() {
         h.update(m.len().to_le_bytes());
         if let Some(d) = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()) { h.update(d.as_millis().to_le_bytes()); }
     }
-    h.update([j.turn % 4]);
+    h.update([turn % 4]);
     h.update((SHORT as u32).to_le_bytes());
     h.finalize().iter().take(10).map(|b| format!("{b:02x}")).collect()
 }

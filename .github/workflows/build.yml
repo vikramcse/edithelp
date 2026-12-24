@@ -26,6 +26,7 @@ jobs:
       - { if: "!cancelled()", timeout-minutes: 3, run: cargo test --lib }
       - { if: "!cancelled()", timeout-minutes: 8, run: cargo test --test engine -- --nocapture }
       - { if: "!cancelled()", timeout-minutes: 12, run: cargo test --test editor -- --nocapture }
+      - { if: "!cancelled()", timeout-minutes: 8, run: cargo test --test mcp -- --nocapture }
       - { if: "!cancelled()", timeout-minutes: 3, run: cargo test --test live -- --nocapture }
       # The real YouTube. It often turns away computers in data centres, so this one can't fail the build: read it.
       - { if: "!cancelled()", timeout-minutes: 5, continue-on-error: true, run: cargo test --test youtube -- --ignored --nocapture }

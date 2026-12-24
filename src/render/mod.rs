@@ -301,7 +301,14 @@ impl Renderer {
     /// One clip, `into` seconds after it starts, with its own look, movement and effect.
     fn clip(&mut self, c: &Clip, into: f64, extra: Pose) -> Frame {
         let source = Source::of_clip(c, self.w, self.h);
-        let src = self.readers.get(c.id, &source, c.from + into * c.speed);
+        let src = match c.flowing() {
+            Some(s) => {
+                let made = Source { path: s.path.clone(), hdr: false, speed: 1.0, ..source.clone() };
+                let end = (s.to - s.from) / s.speed - FRAME;
+                self.readers.get(c.id, &made, ((c.from - s.from) / s.speed + into).clamp(0.0, end.max(0.0)))
+            }
+            None => self.readers.get(c.id, &source, c.from + into * c.speed),
+        };
         let pose = motion(&c.motion, into as f32, c.len() as f32).then(extra);
         let mut f = match &c.cut {
             Some(m) if m.ready() => {

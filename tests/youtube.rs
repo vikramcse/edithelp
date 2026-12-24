@@ -42,3 +42,13 @@ fn a_clip_and_its_sound_really_arrive() {
     assert!(t.elapsed().as_secs() < 8);
     assert_eq!(std::fs::read_dir(clips.join(&v.id)).unwrap().count(), 2);
 }
+
+#[test]
+#[ignore = "needs the internet"]
+fn a_short_can_be_watched_before_it_is_chosen() {
+    let d = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("youtube-short");
+    let v = youtube::look(&d.join("tools"), "J9OD_v3tduY", &AtomicBool::new(false)).unwrap();
+    assert!(v.aspect < 0.7, "{v:?}");
+    let i = media::probe(&PathBuf::from(v.stream.unwrap())).unwrap();
+    assert!(i.has_audio && i.height > i.width && i.width <= 480, "{i:?}");
+}

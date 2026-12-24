@@ -115,7 +115,7 @@ Trending songs are licensed for use *inside* Instagram and TikTok. We can't lega
 
 | Family | V1 | V2 |
 |---|---|---|
-| Movement | Punch-in, slow zoom, shake, bounce, spin, pulse | Follow a face, parallax photos, full keyframes |
+| Movement | Punch-in, slow zoom, shake, bounce, spin, pulse; take out shaky hands, slow motion with real pictures in between | Follow a face, parallax photos, full keyframes |
 | Transitions | Cut, fade, slide, whip, zoom, flash, blur, spin, glitch, film burn (about 20) | Object wipe, match cut |
 | Looks | 25 colour looks, plus brightness, contrast, warmth, "Fix my colours" | Import LUT files, match two clips |
 | Style | Blur, glow, VHS, film grain, glitch, old film, black and white, vignette, RGB split, mirror, light leaks (about 30) | Cartoon, neon outline, clones, motion trails |
@@ -201,7 +201,7 @@ Video length limits and exact bitrates get checked against each platform's own h
 
 ## 8. What exists, and what's next
 
-**Built:** the three shapes; add, cut, trim, reorder, copy, delete, undo; photos; speed; freeze; remove pauses; picture on top; green screen; 31 effects; 25 looks; 11 movements; 19 joins; 16 text styles with 13 animations; emoji; 15 one-click moments; 2 end cards; a clip, or only its sound, from a YouTube link; about 46 built-in sounds; online sound search; music that gets quieter under talking; captions from text she types; recording a voice over the video; removing the background behind people, on both systems, without a green screen; deleting a video to the Trash; a dark look like professional editors; updates from GitHub Releases, with FFmpeg inside the app; autosave; export in best and small sizes with credits and links to each site.
+**Built:** the three shapes; add, cut, trim, reorder, copy, delete, undo; photos; speed; freeze; remove pauses; picture on top; green screen; 32 effects; 25 looks; 11 movements; 19 joins; 18 text styles in 9 colours with 13 animations; taking out shaky hands, and slow motion that flows; emoji; 15 one-click moments; 2 end cards; a clip, or only its sound, from a YouTube link; about 46 built-in sounds; online sound search; music that gets quieter under talking; captions from text she types; recording a voice over the video; removing the background behind people, on both systems, without a green screen; deleting a video to the Trash; a dark look like professional editors; updates from GitHub Releases, with FFmpeg inside the app; autosave; an MCP server, so AI apps can edit videos; export in best and small sizes with credits and links to each site.
 
 **Next, in this order:**
 

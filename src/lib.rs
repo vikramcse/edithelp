@@ -5,9 +5,11 @@ pub mod project;
 pub mod render;
 pub mod audio;
 pub mod cutout;
+pub mod smooth;
 pub mod record;
 pub mod sfx;
 pub mod export;
+pub mod mcp;
 pub mod favourites;
 pub mod online;
 pub mod preview;
@@ -37,6 +39,8 @@ pub fn spec() -> rune::AppSpec<Ed> {
                     tx.scroll_to("timeline", (x - 120.0).max(0.0), 0.0);
                 }
             }
+            // An AI app may be editing the same video.
+            if s.live { tx.wake_after(std::time::Duration::from_secs(1)); }
             if s.restless() {
                 tx.wake_after(std::time::Duration::from_millis(if s.player.playing() || s.tube.playing() { 33 } else { 150 }));
             }

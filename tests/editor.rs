@@ -275,6 +275,40 @@ fn a_clip_and_a_sound_come_in_from_a_youtube_link() {
 
 #[cfg(unix)]
 #[test]
+fn a_youtube_video_that_is_found_never_ends_a_recording() {
+    let mut ui = Ui::editing("tube-take");
+    pretend_youtube(&ui, "null");
+    rune::FakeMicrophone::sine(220.0, 0.5).install();
+    ui.click("tool-Record");
+    ui.frames(120);
+    assert!(ui.rt.state.player.playing());
+    ui.rt.state.tube.link = rune::TextEdit::new("https://youtu.be/abcdefghijk");
+    ui.rt.state.tube_look();
+    ui.frames(5);
+    assert!(ui.rt.state.tube.video.is_some() && ui.rt.state.tube.pick.is_none());
+    assert!(ui.rt.state.take.is_some() && ui.rt.state.player.playing(), "still recording");
+    ui.click("record-stop");
+    ui.rt.state.go_home();
+    ui.rt.state.tube_look();
+    assert!(ui.rt.state.tube.video.is_some() && ui.rt.state.tube.pick.is_none(), "nor does it open over the first screen");
+}
+
+#[test]
+fn a_clip_without_pauses_leaves_the_edit_before_alone() {
+    let mut ui = Ui::editing("flows");
+    let talk = DIR.join("Talk.mov");
+    assert!(ffmpeg().args(["-y", "-f", "lavfi", "-i", "testsrc2=s=360x640:r=30:d=3", "-f", "lavfi", "-i", "sine=f=220:d=3", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le"]).arg(&talk).status().unwrap().success());
+    ui.rt.state.import(vec![talk], None, false);
+    let id = ui.p().clips.last().unwrap().id;
+    ui.rt.state.add_words("Keep me", "Bold", 0.5);
+    let before = ui.p().clone();
+    ui.rt.state.select(Some((edithelp::app::Kind::Clip, id)));
+    ui.rt.state.remove_pauses();
+    assert_eq!(ui.p(), &before);
+}
+
+#[cfg(unix)]
+#[test]
 fn mistakes_with_youtube_links_are_explained() {
     let mut ui = Ui::editing("tube-wrong");
     pretend_youtube(&ui, "null");
@@ -447,6 +481,23 @@ fn a_background_goes_and_comes_back_with_undo() {
     ui.rt.state.undo();
     ui.frames(45);
     assert!(ui.p().clips[1].cut.as_ref().is_some_and(|m| m.path.is_file()));
+}
+
+#[test]
+fn a_clip_is_made_smooth_and_undo_brings_it_back() {
+    let mut ui = Ui::editing("smooth");
+    let id = ui.p().clips.iter().find(|c| c.media == Media::Video).unwrap().id;
+    let get = |ui: &Ui| ui.p().clips.iter().find(|c| c.id == id).unwrap().clone();
+    ui.rt.state.select(Some((Kind::Clip, id)));
+    ui.frames(3);
+    ui.click("smooth");
+    for _ in 0..40 { if get(&ui).flowing().is_some() { break; } ui.frames(30); }
+    assert!(get(&ui).flowing().is_some_and(|s| s.path.is_file()), "{:?} {}", get(&ui).smooth, ui.note());
+    ui.click("smooth");
+    assert!(get(&ui).smooth.is_none());
+    ui.rt.state.undo();
+    ui.frames(3);
+    assert!(get(&ui).flowing().is_some());
 }
 
 #[test]

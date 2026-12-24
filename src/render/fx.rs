@@ -31,6 +31,7 @@ pub const FX: &[(&str, &str)] = &[
     ("Sparkles", "Twinkling stars"),
     ("Snow", "Falling snow"),
     ("Confetti", "Party time"),
+    ("Tricolour confetti", "Saffron, white and green"),
     ("Movie bars", "Black bars, top and bottom"),
     ("Flash", "One bright flash"),
     ("Strobe", "Flashing. Take care: can affect some viewers"),
@@ -73,6 +74,45 @@ fn dots(f: &mut Frame, list: &[Dot]) {
             for i in 0..3 { c[i] += (d.color[i] - c[i]) * k; }
         }
         c
+    });
+}
+
+/// Pieces of paper that fall, sway and tumble. Near ones are large, quick and a little out of focus.
+fn paper(f: &mut Frame, t: f32, len: f32, colours: &[[f32; 3]]) {
+    let (w, h) = (f.w as f32, f.h as f32);
+    let long = w.max(h);
+    struct Bit { x: f32, y: f32, sin: f32, cos: f32, a: f32, b: f32, soft: f32, reach: f32, color: [f32; 3], round: bool, alpha: f32 }
+    let bits: Vec<Bit> = (0..130u32).map(|k| {
+        let near = hash(k, 1, 5).powi(2);
+        let y = hash(k, 3, 5) * -1.15 + t * (0.30 + 0.26 * near + 0.12 * hash(k, 4, 5));
+        // A long shower keeps falling; a short one falls once.
+        let y = if len > 3.0 { y.rem_euclid(1.16) - 0.08 } else { y };
+        let phase = k as f32 * 1.7;
+        let x = hash(k, 2, 5) * 1.1 - 0.05 + (0.012 + 0.02 * near) * (t * (1.6 + hash(k, 5, 5)) + phase).sin();
+        let size = long / 155.0 * (0.75 + 1.15 * near);
+        // Tumbling shows as one side growing thin, and the light on it changing.
+        let flip = (t * (3.5 + 4.0 * hash(k, 6, 5)) + phase).sin();
+        let spin = phase + t * (hash(k, 7, 5) - 0.5) * 5.0;
+        let light = 0.72 + 0.28 * flip.abs() + if flip > 0.93 { 0.12 } else { 0.0 };
+        let (a, b) = (size * (1.0 + 0.5 * hash(k, 8, 5)), size * 0.75 * flip.abs().max(0.1));
+        let soft = 0.6 + near * near * long / 700.0;
+        Bit { x: x * w, y: y * h, sin: spin.sin(), cos: spin.cos(), a, b, soft, reach: a.hypot(b) + soft, color: colours[k as usize % colours.len()].map(|c| (c * light).min(255.0)), round: k % 5 == 0, alpha: 0.95 - 0.2 * near }
+    }).collect();
+    let row = f.w * 4;
+    use rayon::prelude::*;
+    f.data.par_chunks_exact_mut(row).enumerate().for_each(|(y, line)| {
+        let py = y as f32 + 0.5;
+        for b in bits.iter().filter(|b| (py - b.y).abs() < b.reach) {
+            let (x0, x1) = (((b.x - b.reach).max(0.0)) as usize, ((b.x + b.reach).ceil().clamp(0.0, w)) as usize);
+            for x in x0..x1 {
+                let (dx, dy) = (x as f32 + 0.5 - b.x, py - b.y);
+                let (u, v) = ((dx * b.cos + dy * b.sin).abs(), (dy * b.cos - dx * b.sin).abs());
+                let out = if b.round { ((u / b.a).hypot(v / b.b) - 1.0) * b.b } else { (u - b.a).max(v - b.b) };
+                let k = (0.5 - out / b.soft).clamp(0.0, 1.0) * b.alpha;
+                if k <= 0.0 { continue; }
+                for i in 0..3 { let p = &mut line[x * 4 + i]; *p = (f32::from(*p) + (b.color[i] - f32::from(*p)) * k + 0.5) as u8; }
+            }
+        }
     });
 }
 
@@ -297,22 +337,8 @@ pub fn apply(name: &str, f: &mut Frame, t: f32, len: f32) {
                 .collect();
             dots(f, &list);
         }
-        "Confetti" => {
-            const C: [[f32; 3]; 5] = [[255.0, 84.0, 98.0], [255.0, 203.0, 62.0], [58.0, 196.0, 145.0], [70.0, 140.0, 255.0], [190.0, 100.0, 255.0]];
-            let bits: Vec<_> = (0..60u32)
-                .map(|k| {
-                    let y = hash(k, 3, 2) * -1.0 + t * (0.35 + 0.3 * hash(k, 4, 2));
-                    let y = if len > 3.0 { y.rem_euclid(1.1) - 0.05 } else { y };
-                    let x = hash(k, 2, 2) + 0.03 * (t * 3.0 + k as f32).sin();
-                    let turn = (t * 7.0 + k as f32).cos().abs().max(0.15);
-                    (x * w, y * h, long / 130.0, long / 90.0 * turn, C[k as usize % 5])
-                })
-                .collect();
-            each(f, |x, y, c| {
-                let hit = bits.iter().find(|(bx, by, bw, bh, _)| (x as f32 - bx).abs() < *bw && (y as f32 - by).abs() < *bh);
-                hit.map_or(c, |b| b.4)
-            });
-        }
+        "Confetti" => paper(f, t, len, &[[255.0, 84.0, 98.0], [255.0, 203.0, 62.0], [58.0, 196.0, 145.0], [70.0, 140.0, 255.0], [190.0, 100.0, 255.0]]),
+        "Tricolour confetti" => paper(f, t, len, &[[255.0, 153.0, 51.0], [255.0, 255.0, 255.0], [30.0, 170.0, 60.0]]),
         "Movie bars" => {
             let bar = (h * if h > w { 0.13 } else { 0.11 } * smooth(t / 0.35)) as usize;
             let end = f.h - bar;

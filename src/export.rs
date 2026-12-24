@@ -41,7 +41,7 @@ pub fn credits(p: &Project) -> String {
 
 /// Encoders to try, this computer's own chip first, for speed. A chip can pass a small test and
 /// still refuse a full size video, so [`export`] moves on to the next when one fails.
-fn encoders() -> &'static [&'static str] {
+pub(crate) fn encoders() -> &'static [&'static str] {
     static E: OnceLock<Vec<&'static str>> = OnceLock::new();
     E.get_or_init(|| {
         let list: &[&str] = if cfg!(target_os = "macos") {

@@ -128,14 +128,21 @@ impl Ed {
                 let from = if self.tube.from < v.secs - 0.5 { self.tube.from } else { 0.0 };
                 self.tube.from = from;
                 self.tube.to = if v.secs - from < 60.0 { v.secs } else { from + 15.0 };
-                self.tube_show(v);
+                self.tube_keep(v);
+                // Never in the way of something else: opening it would end a recording, say. The
+                // button for it is there afterwards.
+                if self.home || self.take.is_some() || self.saving.is_some() { if !self.home { self.say("The YouTube video is ready. Press Choose a part."); } }
+                else { self.tube_pick(); }
             }
         }
     }
     /// Open the window for choosing a part, and get its pictures.
     pub fn tube_show(&mut self, v: Video) {
-        self.tube.video = Some(v.clone());
+        self.tube_keep(v);
         self.tube_pick();
+    }
+    fn tube_keep(&mut self, v: Video) {
+        self.tube.video = Some(v.clone());
         let folder = self.data.join("youtube");
         self.job(move || { let (every, all) = youtube::pictures(&v, &folder); Done::Pictures(v.id, every, all) });
     }

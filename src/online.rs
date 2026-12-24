@@ -18,7 +18,8 @@ pub struct Found {
 
 pub(crate) fn curl() -> std::process::Command {
     let mut c = quiet(if cfg!(windows) { "curl.exe" } else { "curl" });
-    c.args(["-sS", "-L", "--proto", "=https", "--proto-redir", "=https", "--max-time", "25", "-A", "edithelp/0.1"]);
+    // -g: an address is used as it is, whatever brackets it has.
+    c.args(["-sS", "-g", "-L", "--proto", "=https", "--proto-redir", "=https", "--max-time", "25", "-A", "edithelp/0.1"]);
     c
 }
 
@@ -128,6 +129,8 @@ pub fn search(words: &str, freesound_key: &str) -> Result<Vec<Found>, String> {
 
 /// Fetch one sound into `folder`. Refuses anything that isn't a sound FFmpeg can read.
 pub fn download(f: &Found, folder: &Path) -> Result<(PathBuf, f64), String> {
+    // Addresses come from the libraries, and anything else could be read as a setting for curl.
+    if !f.url.starts_with("https://") { return Err("That sound couldn't be downloaded. Try another one.".into()); }
     std::fs::create_dir_all(folder).map_err(|_| "Couldn't save the sound.".to_owned())?;
     let mut id = 0xcbf2_9ce4_8422_2325u64;
     for b in f.url.bytes() { id = (id ^ u64::from(b)).wrapping_mul(0x100_0000_01b3); }
@@ -165,6 +168,15 @@ mod tests {
         assert_eq!(f.len(), 2);
         assert_eq!((f[0].credit.as_str(), f[0].secs), ("", 2.5));
         assert_eq!(f[1].credit, "\"Laugh\" by Ann, CC BY, https://x/a");
+    }
+
+    #[test]
+    fn only_safe_addresses_are_downloaded() {
+        let folder = std::env::temp_dir().join(format!("edithelp-sounds-{}", std::process::id()));
+        for url in ["-o/tmp/x", "http://x/a.mp3", "file:///etc/hosts", ""] {
+            assert!(download(&Found { title: String::new(), by: String::new(), secs: 1.0, url: url.into(), credit: String::new(), site: "" }, &folder).is_err());
+        }
+        assert!(!folder.exists(), "curl was never started");
     }
 
     #[test]

@@ -233,8 +233,10 @@ fn safe(v: &Value) -> Option<String> { v.as_str().filter(|u| u.starts_with("http
 /// The best small copy with picture and sound in one, and its shape.
 fn stream(kinds: &Value) -> Option<(String, f64)> {
     let has = |f: &Value, k: &str| f[k].as_str().is_some_and(|c| c != "none");
-    kinds.as_array()?.iter().filter(|f| f["protocol"] == "https" && has(f, "vcodec") && has(f, "acodec") && (100..=480).contains(&whole(&f["height"])) && whole(&f["width"]) > 0)
-        .max_by_key(|f| whole(&f["height"])).and_then(|f| Some((safe(&f["url"])?, whole(&f["width"]) as f64 / whole(&f["height"]) as f64)))
+    // Upright videos are measured across, or every Short would seem too big.
+    let size = |f: &Value| whole(&f["width"]).min(whole(&f["height"]));
+    kinds.as_array()?.iter().filter(|f| f["protocol"] == "https" && safe(&f["url"]).is_some() && has(f, "vcodec") && has(f, "acodec") && (100..=480).contains(&size(f)))
+        .max_by_key(|f| size(f)).and_then(|f| Some((safe(&f["url"])?, whole(&f["width"]) as f64 / whole(&f["height"]) as f64)))
 }
 
 /// The sharpest sheets that aren't too many to fetch.
@@ -351,9 +353,9 @@ mod tests {
         let sheet = |w: u64, h: u64, n: usize| serde_json::json!({ "protocol": "mhtml", "vcodec": "none", "acodec": "none", "width": w, "height": h, "rows": 3, "columns": 4, "fps": 0.2, "fragments": vec![serde_json::json!({"url": "https://i.ytimg.com/a.jpg"}); n] });
         let copy = |url: &str, w: u64, h: u64, a: &str| serde_json::json!({ "protocol": "https", "url": url, "vcodec": "avc1", "acodec": a, "width": w, "height": h, "fps": 30 });
         let all = serde_json::json!([sheet(80, 45, 2), sheet(160, 90, 9), sheet(320, 180, 80), copy("https://a/18", 360, 640, "mp4a"), copy("https://a/17", 360, 270, "mp4a"), copy("https://a/134", 480, 360, "none"), copy("http://a/x", 480, 360, "mp4a")]);
-        assert_eq!(stream(&all), None, "the best one isn't a safe address");
-        let all = Value::Array(all.as_array().unwrap()[..6].to_vec());
-        assert_eq!(stream(&all).unwrap().0, "https://a/17");
+        assert_eq!(stream(&all), Some(("https://a/18".into(), 0.5625)), "an upright one counts, an unsafe address doesn't");
+        let big = serde_json::json!([copy("https://a/17", 360, 270, "mp4a"), copy("https://a/22", 720, 1280, "mp4a")]);
+        assert_eq!(stream(&big).unwrap().0, "https://a/17", "a light one, not the sharpest");
         let s = sheets(&all).unwrap();
         assert_eq!((s.size, s.grid, s.urls.len(), s.every), ((160, 90), (4, 3), 9, 5.0));
         assert!(stream(&Value::Null).is_none() && sheets(&Value::Null).is_none());

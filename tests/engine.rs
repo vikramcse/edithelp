@@ -268,3 +268,48 @@ fn the_windows_program_carries_its_icon() {
 fn memchr(all: &[u8], part: &[u8]) -> bool {
     all.windows(16).enumerate().any(|(i, w)| w == &part[..16] && all[i..].starts_with(part))
 }
+
+/// How far each picture of a clip has moved from the one before, across, in points.
+fn movement(p: &mut Project, frames: usize) -> Vec<f64> {
+    let mut r = Renderer::new(360, 640);
+    let rows: Vec<Vec<f64>> = (0..frames).map(|n| {
+        let f = r.frame(p, n as f64 / 30.0);
+        (60..300).map(|x| (300..340).map(|y| f64::from(f.at(x, y)[1])).sum::<f64>() / 40.0).collect()
+    }).collect();
+    rows.windows(2).map(|w| {
+        let (mut top, mut low) = (0.0, 0.0);
+        for x in 1..w[0].len() - 1 { let g = (w[0][x + 1] - w[0][x - 1]) / 2.0; top += g * (w[1][x] - w[0][x]); low += g * g; }
+        -top / low
+    }).collect()
+}
+
+#[test]
+fn shaky_hands_are_steadied_and_slow_motion_never_repeats_a_picture() {
+    let path = DIR.join("shaky.mp4");
+    // A soft pattern, filmed by somebody walking slowly to the side with a trembling hand.
+    let ok = ffmpeg().args(["-y", "-f", "lavfi", "-i", "nullsrc=s=460x740:r=30:d=3,format=gray,geq=lum='128+50*sin(X*0.09)*cos(Y*0.07)+45*sin(X*0.031+Y*0.043)',loop=1:1:0", "-vf",
+        "scale=1840:2960:flags=bicubic,crop=1440:2560:x='150+n*1.2+7*sin(n*2.1)+5*sin(n*1.3)':y='200+6*sin(n*1.7)',scale=360:640:flags=area,format=yuv420p", "-c:v", "libx264", "-qp", "8"]).arg(&path).status().unwrap().success();
+    assert!(ok);
+    let mut p = Project::new("t", Shape::Tall);
+    clip(&mut p, "shaky.mp4");
+    let uneven = |v: &[f64]| (v.windows(2).map(|w| (w[1] - w[0]).powi(2)).sum::<f64>() / v.len() as f64).sqrt();
+    let before = uneven(&movement(&mut p, 80));
+    let make = |c: &mut Clip| {
+        c.smooth = Some(Smooth::default());
+        let job = edithelp::smooth::Job { path: c.path.clone(), hdr: false, source_len: c.source_len, from: c.from, to: c.to, speed: c.speed, w: 360, h: 640 };
+        c.smooth = Some(edithelp::smooth::prepare(&job, &DIR.join("smooth"), &AtomicBool::new(false), |_| {}).unwrap());
+        assert!(c.flowing().is_some());
+    };
+    make(&mut p.clips[0]);
+    let after = uneven(&movement(&mut p, 80));
+    assert!(before > 1.0 && after < before / 5.0, "{before:.2} became {after:.2}");
+    p.clips[0].speed = 0.5;
+    assert!(p.clips[0].flowing().is_none(), "made for another speed");
+    make(&mut p.clips[0]);
+    let mut r = Renderer::new(360, 640);
+    let all: Vec<_> = (10..100).map(|n| r.frame(&p, f64::from(n) / 30.0)).collect();
+    for w in all.windows(2) {
+        let d = w[0].data.iter().zip(&w[1].data).map(|(a, b)| f64::from(a.abs_diff(*b))).sum::<f64>() / w[0].data.len() as f64;
+        assert!(d > 0.02, "a picture came twice");
+    }
+}

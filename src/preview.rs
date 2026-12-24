@@ -45,6 +45,8 @@ pub struct Player {
     /// Without sound hardware, a plain timer drives playback.
     timer: Arc<AtomicBool>,
     live: bool,
+    /// Nobody looks at the picture, so none is made.
+    unseen: bool,
 }
 
 impl Player {
@@ -52,8 +54,14 @@ impl Player {
     pub fn new(live: bool) -> Player {
         let shared = Arc::new(Shared::default());
         let pixels = Pixels::new();
-        let mut p = Player { shared, pixels, device: None, timer: Arc::default(), live };
+        let mut p = Player { shared, pixels, device: None, timer: Arc::default(), live, unseen: false };
         if live { p.start(); }
+        p
+    }
+    /// Only remembers what is shown and where, for editing without an interface.
+    pub fn unseen() -> Player {
+        let mut p = Player::new(false);
+        p.unseen = true;
         p
     }
 
@@ -89,7 +97,7 @@ impl Player {
         self.shared.looped_end.store(end, Ordering::Relaxed);
         if self.shared.at.load(Ordering::Relaxed) > end { self.shared.at.store(end, Ordering::Relaxed); }
         self.poke();
-        if !self.live { self.draw_now(); }
+        if !self.live && !self.unseen { self.draw_now(); }
     }
 
     fn poke(&self) {
@@ -115,7 +123,7 @@ impl Player {
         let end = self.shared.looped_end.load(Ordering::Relaxed);
         self.shared.at.store(((t.max(0.0) * RATE) as u64).min(end), Ordering::Relaxed);
         self.poke();
-        if !self.live { self.draw_now(); }
+        if !self.live && !self.unseen { self.draw_now(); }
     }
     pub fn playing(&self) -> bool {
         self.shared.playing.load(Ordering::Relaxed)

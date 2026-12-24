@@ -5,7 +5,9 @@
 //! those items with the picture they were placed on, so a laugh stays on its joke.
 
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 pub const FPS: f64 = 30.0;
 pub const FRAME: f64 = 1.0 / FPS;
@@ -77,6 +79,25 @@ impl Mask {
     pub fn ready(&self) -> bool { !self.path.as_os_str().is_empty() }
 }
 
+/// A steadied copy of a clip with its speed already in it, made by `smooth`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Smooth {
+    /// Empty until it has been made.
+    pub path: PathBuf,
+    /// The part of the source it covers, in source seconds.
+    pub from: f64,
+    pub to: f64,
+    /// The speed it was made for.
+    pub speed: f64,
+}
+
+impl Smooth {
+    pub fn covers(&self, from: f64, to: f64, source_len: f64, speed: f64) -> bool {
+        !self.path.as_os_str().is_empty() && (self.speed - speed).abs() < 1e-4 && self.from <= from + FRAME && self.to >= to.min(source_len) - FRAME
+    }
+}
+
 /// What to show behind the people.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Behind {
@@ -131,9 +152,15 @@ pub struct Clip {
     /// Set when the background is taken away.
     pub cut: Option<Mask>,
     pub behind: Behind,
+    /// Set when shake is taken out and a changed speed gets pictures in between.
+    pub smooth: Option<Smooth>,
 }
 
 impl Clip {
+    /// The copy to show instead of the file, once it is made. Finding people needs the file itself.
+    pub fn flowing(&self) -> Option<&Smooth> {
+        self.smooth.as_ref().filter(|s| self.cut.is_none() && self.media == Media::Video && s.covers(self.from, self.to, self.source_len, self.speed))
+    }
     /// How loud its own sound is heard.
     pub fn loudness(&self) -> f32 { if self.mute || !self.has_audio { 0.0 } else { self.volume } }
 }
@@ -170,6 +197,7 @@ impl Default for Clip {
             credit: String::new(),
             cut: None,
             behind: Behind::Blur,
+            smooth: None,
         }
     }
 }
@@ -205,6 +233,8 @@ pub struct Words {
     pub size: f32,
     /// Part of the captions, edited and styled together.
     pub caption: bool,
+    /// Instead of the style's own colour.
+    pub colour: Option<[u8; 3]>,
 }
 
 impl Default for Words {
@@ -220,6 +250,7 @@ impl Default for Words {
             y: 0.3,
             size: 1.0,
             caption: false,
+            colour: None,
         }
     }
 }
@@ -511,15 +542,104 @@ impl Project {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        // Write beside, then swap, so a crash can never leave half a project.
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
-        std::fs::rename(&tmp, path)
+        // Write beside, then swap, so a crash can never leave half a project. The name is this
+        // save's own, because the app and an AI app may save at the same moment.
+        static N: AtomicU32 = AtomicU32::new(0);
+        let tmp = path.with_extension(format!("{}-{}.tmp", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+        let done = std::fs::write(&tmp, serde_json::to_vec_pretty(self)?).and_then(|()| std::fs::rename(&tmp, path));
+        if done.is_err() { let _ = std::fs::remove_file(&tmp); }
+        done
     }
 
     pub fn load(path: &Path) -> std::io::Result<Project> {
         Ok(serde_json::from_slice(&std::fs::read(path)?)?)
     }
+}
+
+/// Something in a video that keeps its id for life.
+trait Item: Clone + PartialEq + Serialize + serde::de::DeserializeOwned { fn id(&self) -> u64; fn set_id(&mut self, id: u64); }
+macro_rules! items { ($($t:ty),*) => { $(impl Item for $t { fn id(&self) -> u64 { self.id } fn set_id(&mut self, id: u64) { self.id = id; } })* } }
+items!(Clip, Words, Sound, Moment, Overlay);
+
+/// Put together what was done to one video in two places at once. `base` is what both began with.
+/// Where both changed the very same thing, `mine` wins. New things in `mine` may need another id,
+/// because both sides count on from the same number; those are listed as old and new.
+pub fn merge(base: &Project, mine: &Project, theirs: &Project) -> (Project, Vec<(u64, u64)>) {
+    if mine == base { return (theirs.clone(), Vec::new()); }
+    if theirs == base { return (mine.clone(), Vec::new()); }
+    let ids = |p: &Project| -> HashSet<u64> {
+        p.clips.iter().map(|x| x.id).chain(p.words.iter().map(|x| x.id)).chain(p.sounds.iter().map(|x| x.id)).chain(p.moments.iter().map(|x| x.id)).chain(p.overlays.iter().map(|x| x.id)).collect()
+    };
+    let mut mine = mine.clone();
+    let (old, taken) = (ids(base), ids(theirs));
+    let mut next = mine.next_id.max(theirs.next_id);
+    let mut moved: Vec<(u64, u64)> = ids(&mine).into_iter().filter(|i| taken.contains(i) && !old.contains(i)).collect::<BTreeSet<_>>().into_iter().map(|i| { next += 1; (i, next - 1) }).collect();
+    let new_id = |i: u64| moved.iter().find(|m| m.0 == i).map_or(i, |m| m.1);
+    fn renumber<T: Item>(list: &mut [T], new_id: impl Fn(u64) -> u64) { for x in list { x.set_id(new_id(x.id())); } }
+    for c in &mut mine.clips { c.origin = new_id(c.origin); }
+    renumber(&mut mine.clips, new_id);
+    renumber(&mut mine.words, new_id);
+    renumber(&mut mine.sounds, new_id);
+    renumber(&mut mine.moments, new_id);
+    renumber(&mut mine.overlays, new_id);
+
+    let clips = merge_list([&base.clips; 2], [&mine.clips, &theirs.clips], [&mine.clips, &theirs.clips]);
+    // The same video with other clips: everything else goes along with the pictures it was over.
+    let over = |p: &Project, clips: &[Clip]| { let mut p = p.clone(); if p.clips != clips { p.edit_clips(|p| p.clips = clips.to_vec()); } p };
+    let (base_m, base_t) = (over(base, &mine.clips), over(base, &theirs.clips));
+    let (mine_now, theirs_now) = (over(&mine, &clips), over(theirs, &clips));
+    macro_rules! both { ($list:ident) => { merge_list([&base_m.$list, &base_t.$list], [&mine.$list, &theirs.$list], [&mine_now.$list, &theirs_now.$list]) } }
+    let out = Project {
+        version: theirs.version,
+        name: if mine.name != base.name { mine.name.clone() } else { theirs.name.clone() },
+        shape: if mine.shape != base.shape { mine.shape } else { theirs.shape },
+        words: both!(words), sounds: both!(sounds), moments: both!(moments), overlays: both!(overlays),
+        clips, next_id: next,
+    };
+    moved.retain(|m| m.0 != m.1);
+    (out, moved)
+}
+
+/// Each pair is mine, then theirs: what they began with, what they made of it, and that again with
+/// the times it has in the video put together.
+fn merge_list<T: Item>(base: [&Vec<T>; 2], made: [&Vec<T>; 2], now: [&Vec<T>; 2]) -> Vec<T> {
+    let at = |l: &[T], id: u64| l.iter().position(|x| x.id() == id);
+    let kept = |l: &[T], by: &[T]| -> Vec<u64> { l.iter().map(Item::id).filter(|i| at(by, *i).is_some()).collect() };
+    // Whoever changed the order decides it.
+    let (lead, other) = if kept(base[0], made[0]) != kept(made[0], base[0]) { (made[0], made[1]) } else { (made[1], made[0]) };
+    let mut order: Vec<u64> = lead.iter().map(Item::id).collect();
+    for (n, x) in other.iter().enumerate() {
+        if order.contains(&x.id()) { continue; }
+        let after = other[..n].iter().rev().find_map(|p| order.iter().position(|i| *i == p.id())).map_or(0, |i| i + 1);
+        order.insert(after, x.id());
+    }
+    order.into_iter().filter_map(|id| {
+        let old = at(base[0], id).map(|i| [&base[0][i], &base[1][i]]);
+        match (at(made[0], id), at(made[1], id), old) {
+            (Some(m), Some(t), Some(old)) => Some(merge_item(old[0], &made[0][m], &now[0][m], &now[1][t])),
+            // Taken out by them: gone, unless I was working on it.
+            (Some(m), None, Some(old)) => (made[0][m] != *old[0]).then(|| now[0][m].clone()),
+            (Some(m), _, None) => Some(now[0][m].clone()),
+            (None, Some(t), None) => Some(now[1][t].clone()),
+            (None, ..) => None,
+        }
+    }).collect()
+}
+
+/// Theirs, with every setting that I changed as I have it.
+fn merge_item<T: Item>(base: &T, mine: &T, mine_now: &T, theirs_now: &T) -> T {
+    if mine == base { return theirs_now.clone(); }
+    let v = |x: &T| serde_json::to_value(x).ok();
+    let all = || {
+        let (base, mine, now, mut out) = (v(base)?, v(mine)?, v(mine_now)?, v(theirs_now)?);
+        let keys: BTreeSet<&String> = base.as_object()?.keys().chain(mine.as_object()?.keys()).collect();
+        for k in keys {
+            if base.get(k) == mine.get(k) { continue; }
+            match now.get(k) { Some(x) => { out.as_object_mut()?.insert(k.clone(), x.clone()); } None => { out.as_object_mut()?.remove(k); } }
+        }
+        serde_json::from_value(out).ok()
+    };
+    all().unwrap_or_else(|| mine_now.clone())
 }
 
 /// Where a moment on the old timeline is on the new one: the same picture, wherever it went.
@@ -596,6 +716,8 @@ impl History {
         self.tag = None;
         true
     }
+    /// Typing a new name isn't a step, so going back must not bring the old one.
+    pub fn rename(&mut self, name: &str) { for p in self.past.iter_mut().chain(&mut self.future) { p.name = name.to_owned(); } }
     pub fn can_undo(&self) -> bool { !self.past.is_empty() }
     pub fn can_redo(&self) -> bool { !self.future.is_empty() }
 }
@@ -679,6 +801,58 @@ mod tests {
         assert!(!h.undo(&mut p));
         assert!(h.redo(&mut p));
         assert_eq!(p, end);
+    }
+
+    #[test]
+    fn two_people_changing_one_video_both_keep_their_work() {
+        let mut base = project(&[4.0, 4.0]);
+        laugh(&mut base, 5.0);
+        let (mut mine, mut theirs) = (base.clone(), base.clone());
+        // Both add something, and both count on from the same number.
+        let a = mine.fresh_id();
+        mine.sounds.push(Sound { id: a, name: "Voice 1".into(), start: 6.0, len: 1.0, ..Default::default() });
+        mine.clips[1].look = "Warm".into();
+        let b = theirs.fresh_id();
+        assert_eq!(a, b);
+        theirs.words.push(Words { id: b, text: "Title".into(), start: 0.0, len: 2.0, ..Default::default() });
+        theirs.clips[1].volume = 0.2;
+        theirs.shape = Shape::Wide;
+        // They also cut two seconds from the start.
+        theirs.edit_clips(|p| p.clips[0].from = 2.0);
+
+        let (p, moved) = merge(&base, &mine, &theirs);
+        assert_eq!((p.shape, p.len()), (Shape::Wide, 6.0));
+        assert_eq!((p.clips[1].look.as_str(), p.clips[1].volume), ("Warm", 0.2), "one clip, two settings");
+        let voice = p.sounds.iter().find(|s| s.name == "Voice 1").unwrap();
+        assert_eq!((moved.as_slice(), voice.start), (&[(a, voice.id)][..], 4.0), "it stays on the picture it was put on");
+        assert!(voice.id != b && p.next_id > voice.id);
+        assert_eq!(p.words.iter().find(|w| w.text == "Title").unwrap().id, b);
+
+        // Taking something out counts, unless the other one was working on it.
+        let (mut mine, mut theirs) = (base.clone(), base.clone());
+        let (first, second) = (base.clips[0].id, base.clips[1].id);
+        mine.remove(first);
+        theirs.move_clip(second, 0);
+        let (p, _) = merge(&base, &mine, &theirs);
+        assert_eq!(p.clips.iter().map(|c| c.id).collect::<Vec<_>>(), [second]);
+        let mut mine = base.clone();
+        mine.clips[0].look = "Warm".into();
+        let mut theirs = base.clone();
+        theirs.remove(first);
+        assert_eq!(merge(&base, &mine, &theirs).0.clips.len(), 2);
+        assert_eq!(merge(&base, &base, &theirs).0, theirs);
+    }
+
+    #[test]
+    fn saving_from_two_places_at_once_never_leaves_half_a_video() {
+        let path = std::env::temp_dir().join(format!("edithelp-both-{}.json", std::process::id()));
+        let all: Vec<Project> = [1, 400].map(|n| project(&vec![1.0; n])).into();
+        all[0].save(&path).unwrap();
+        std::thread::scope(|s| {
+            for p in &all { s.spawn(|| for _ in 0..150 { p.save(&path).unwrap(); }); }
+            for _ in 0..150 { assert!(all.contains(&Project::load(&path).unwrap())); }
+        });
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

@@ -11,6 +11,7 @@ pub const ALL: &[Scene] = &[
     ("home", |s| fresh(s)),
     ("recording", |s| { demo(s, Shape::Tall); s.seek(1.0); s.record(); }),
     ("cutout", |s| { demo(s, Shape::Tall); let id = s.project.clips[0].id; s.select(Some((Kind::Clip, id))); s.cut_out(); s.behind(Behind::Colour([245, 232, 208])); }),
+    ("smooth", |s| { demo(s, Shape::Tall); let id = s.project.clips[0].id; s.select(Some((Kind::Clip, id))); s.make_smooth(); }),
     ("update", |s| { demo(s, Shape::Tall); s.newer = Some("0.2.0".into()); s.go_home(); }),
     ("recents", |s| { demo(s, Shape::Tall); s.go_home(); }),
     ("deleting", |s| { demo(s, Shape::Tall); s.go_home(); s.deleting = s.recents.first().map(|r| (r.path.clone(), r.name.clone())); }),

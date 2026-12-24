@@ -16,8 +16,9 @@ A simple video editor for Reels, TikTok, Shorts and YouTube, on Mac and Windows.
 
 **Make it fun**
 - 15 one-click moments, such as "Wait, what?" and "Big laugh", that add the sound, the movement and the words together.
-- 31 effects, 25 colour looks, 11 movements and 19 ways to join two clips, shown on your own video.
-- 16 text styles with 13 animations, emoji stickers, and captions from words you type.
+- 32 effects, 25 colour looks, 11 movements and 19 ways to join two clips, shown on your own video.
+- Make a shaky clip smooth, and slow motion flow, with one switch.
+- 18 text styles in any of 9 colours, with 13 animations, emoji stickers, and captions from words you type.
 
 **Sound**
 - Record your voice while the video plays.
@@ -35,6 +36,9 @@ A simple video editor for Reels, TikTok, Shorts and YouTube, on Mac and Windows.
 - Save in best quality or as a small file for WhatsApp, with the credits written for you.
 - New versions download by themselves. Press "Restart to update" when it suits you.
 
+**Let an AI edit for you**
+- Claude and other AI apps can edit your videos through the app. See [Use it with an AI app](#use-it-with-an-ai-app).
+
 ## Screenshots
 
 | | |
@@ -48,6 +52,44 @@ A simple video editor for Reels, TikTok, Shorts and YouTube, on Mac and Windows.
 - **Windows** (64-bit): open the `setup.exe` file. If Windows warns about it, choose More info, Run anyway.
 
 These warnings appear because the app isn't signed with a paid certificate. All versions are on [the releases page](https://github.com/vikramcse/edithelp/releases).
+
+## Use it with an AI app
+
+Edithelp comes with an [MCP](https://modelcontextprotocol.io) server, so Claude, or any other AI app that supports MCP on your computer, can edit videos with it. Then you can ask for things like:
+
+> Make a Reel from the clips in my Downloads called "beach". Cut the pauses, add a title and some happy music, and save it to my Desktop.
+
+It needs Edithelp 0.2.0 or newer, installed as above. The program to point your AI app at is:
+
+- **Mac:** `/Applications/Edithelp.app/Contents/MacOS/edithelp`
+- **Windows:** `C:\Users\YOU\AppData\Local\Programs\Edithelp\edithelp.exe`
+
+**Claude Code**
+
+```sh
+claude mcp add --scope user edithelp -- /Applications/Edithelp.app/Contents/MacOS/edithelp mcp
+```
+
+**Claude Desktop, Cursor and most others**: add this to the app's MCP settings file (in Claude Desktop: Settings, Developer, Edit Config), then restart the app. On Windows, write each `\` in the path as `\\`.
+
+```json
+{
+  "mcpServers": {
+    "edithelp": {
+      "command": "/Applications/Edithelp.app/Contents/MacOS/edithelp",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Good to know:
+
+- If the video is open in Edithelp, you see each change appear, and Undo takes it back.
+- If you and the AI change the same video at the same moment, both changes are kept.
+- Your original files are never changed. The only files it can replace are finished videos it saved itself.
+- The AI can look for videos, photos and sounds on your computer, and the pictures it looks at are sent to the AI app you use.
+- It can see the video but not hear it. It knows when somebody talks, not what they say, so give it the words for captions.
 
 ---
 
@@ -68,6 +110,7 @@ cargo run --release
 ```sh
 scripts/test.sh                               # every test, no window needed
 scripts/shots.sh pictures home editing        # pictures of screens, side by side
+npx @modelcontextprotocol/inspector target/debug/edithelp mcp   # try the AI tools by hand
 scripts/try-update.sh                         # really installs, updates and closes a test copy
 cargo test --test youtube -- --ignored        # a real YouTube download
 cargo run -- --list-scenes                    # screens that can be drawn without a window
@@ -75,6 +118,7 @@ cargo run -- --snap out.png --scene editing --settle
 cargo check --target x86_64-pc-windows-msvc   # from a Mac
 cargo run --release --example speed           # time per frame
 cargo run --release --example cutout -- clip.mp4 folder   # try background removal on a file
+cargo run --release --example smooth -- clip.mp4 folder 0 4 1   # try smoothing: from, to, speed
 ```
 
 ## Package it
@@ -110,7 +154,9 @@ Releases are signed with the key in `~/.edithelp-release/signing-key`. Keep a co
 | `src/media.rs`, `src/export.rs` | FFmpeg: reading, writing |
 | `src/preview.rs` | Playback |
 | `src/record.rs` | Recording a voice |
+| `src/mcp/` | Editing by AI apps: the conversation, and the tools |
 | `src/cutout.rs` | Finding people, to remove what is behind them |
+| `src/smooth.rs` | Taking out shaky hands, and slow motion that flows |
 | `src/favourites.rs` | Clips and sounds kept for other videos |
 | `src/picker.rs`, `src/ui/picker.rs` | Watching a YouTube video and choosing a part of it |
 | `src/update.rs` | New versions |
