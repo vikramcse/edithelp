@@ -52,7 +52,7 @@ impl Shelf {
 
     /// The whole project's sound. `export` leaves out guide-only songs.
     pub fn mix(&mut self, p: &Project, export: bool) -> Vec<f32> {
-        let clips: Vec<_> = p.clips.iter().map(|c| (c.has_audio && c.volume > 0.0).then(|| clip_need(c))).collect();
+        let clips: Vec<_> = p.clips.iter().map(|c| (c.loudness() > 0.0).then(|| clip_need(c))).collect();
         let sounds: Vec<&Sound> = p.sounds.iter().filter(|s| !(export && s.guide_only)).collect();
         self.load(clips.iter().flatten().map(|(n, _)| n.clone()).chain(sounds.iter().map(|s| sound_need(s))).collect());
 
@@ -66,7 +66,7 @@ impl Shelf {
         for (c, need) in p.clips.iter().zip(&clips) {
             if let Some((n, skip)) = need {
                 // Ten thousandths of a second of fade hides the click at a cut.
-                lay(&mut voice, &self.kept[&n.key], at(start), at(*skip), at(c.len()), c.volume, 0.008);
+                lay(&mut voice, &self.kept[&n.key], at(start), at(*skip), at(c.len()), c.loudness(), 0.008);
             }
             start += c.len();
         }

@@ -15,7 +15,7 @@ fn slide(k: &Kit, key: &'static str, name: &'static str, v: f32, lo: f32, hi: f3
         .child(row().w_full().child(text(name).font(k.ty.ui_medium).color(k.c.text_base).grow(1.0)).child(text(shown.clone()).font(k.ty.ui).color(k.c.text_muted)))
         .child(Slider::new(key, v).range(lo..=hi).label(name).hide_label().value_text(shown).width(IN).fill().on_change(move |s: &mut Ed, v, done| { f(s, v); if done { s.history.seal(); } }).build(k))
 }
-fn switch(k: &Kit, key: &'static str, name: &'static str, more: &'static str, on: bool, f: impl Fn(&mut Ed) + 'static) -> El {
+pub(super) fn switch(k: &Kit, key: &'static str, name: &'static str, more: &'static str, on: bool, f: impl Fn(&mut Ed) + 'static) -> El {
     let c = col().w_full().gap(4.0).child(row().w_full().items_center().child(text(name).font(k.ty.ui_medium).color(k.c.text_base).grow(1.0))
         .child(Switch::new(on).key(key).label(name).hide_label().on_toggle(move |s: &mut Ed| f(s)).build(k)));
     if more.is_empty() { c } else { c.child(text(more).font(k.ty.ui).color(k.c.text_muted).wrap().w(IN)) }
@@ -50,7 +50,11 @@ fn clip(k: &Kit, s: &Ed, c: &Clip) -> El {
     let video = c.media == Media::Video;
     let mut b = col().w_full().gap(16.0);
     if video && c.has_audio {
-        b = b.child(slide(k, "volume", "Loudness", c.volume, 0.0, 2.0, if c.volume < 0.005 { "Silent".into() } else { percent(c.volume) }, |s, v| s.clip(Some("volume"), false, |c| c.volume = v)));
+        b = b.child(slide(k, "volume", "Loudness", c.loudness(), 0.0, 2.0, if c.loudness() < 0.005 { "Silent".into() } else { percent(c.volume) }, |s, v| s.clip(Some("volume"), false, |c| { c.volume = v; c.mute = false; })))
+            .child(switch(k, "mute", "Mute this clip", "", c.mute, |s| s.clip(None, false, |c| c.mute = !c.mute)));
+        if s.project.clips.iter().filter(|c| c.has_audio).count() > 1 {
+            b = b.child(Button::new(if s.all_muted() == Some(true) { "Unmute all clips" } else { "Mute all clips" }).variant(ButtonVariant::Outline).control_size(ControlSize::Large).on_press(Ed::mute_all).build(k).w_full().key("mute-every"));
+        }
     }
     if video {
         let speeds = [0.5, 1.0, 1.5, 2.0, 4.0];

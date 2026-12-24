@@ -4,7 +4,8 @@ use crate::project::{Clip, FPS, Media, Overlay};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 pub const RATE: u32 = 48_000;
 
@@ -100,6 +101,39 @@ pub struct Info {
 const PHOTO: &[&str] = &["jpg", "jpeg", "png", "heic", "heif", "webp", "bmp", "gif", "tif", "tiff"];
 
 /// What a file is. The error is a sentence to show.
+/// iPhone photos are stored as a grid of small tiles, which FFmpeg only joins up when asked. Gives the
+/// number of the group that is the photo itself (there can be others, for bright screens), and its
+/// size the way up it is seen.
+fn grid(path: &Path) -> Option<(usize, u32, u32)> {
+    type Known = HashMap<PathBuf, Option<(usize, u32, u32)>>;
+    static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
+    if let Some(g) = KNOWN.lock().ok()?.get_or_insert_default().get(path) { return *g; }
+    let look = || {
+        let out = ffprobe().args(["-v", "error", "-show_stream_groups", "-of", "json"]).arg(path).output().ok()?;
+        let j: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+        j["stream_groups"].as_array()?.iter().enumerate()
+            .filter(|(_, g)| g["type"] == "Tile Grid" && g["disposition"]["dependent"] != 1)
+            .filter_map(|(n, g)| {
+                let size = |k: &str| g["components"][0][k].as_u64().filter(|v| *v > 0).map(|v| v as u32);
+                let (w, h) = (size("width")?, size("height")?);
+                // Newer versions of FFmpeg note the turn on the group, older ones on its first part.
+                let (w, h) = if sideways(g) || sideways(&g["components"][0]) { (h, w) } else { (w, h) };
+                Some((g["disposition"]["default"] == 1, u64::from(w) * u64::from(h), (n, w, h)))
+            })
+            .max_by_key(|(main, area, _)| (*main, *area)).map(|(_, _, g)| g)
+    };
+    let g = look();
+    // A file that can't be read now may be readable later.
+    if path.is_file() { KNOWN.lock().ok()?.get_or_insert_default().insert(path.to_owned(), g); }
+    g
+}
+
+fn sideways(v: &serde_json::Value) -> bool {
+    v["side_data_list"].as_array().is_some_and(|l| {
+        l.iter().any(|d| d["rotation"].as_f64().is_some_and(|r| (r.abs() / 90.0).round() as i64 % 2 == 1))
+    })
+}
+
 pub fn probe(path: &Path) -> Result<Info, String> {
     let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let bad = || format!("\"{name}\" couldn't be opened. It may be damaged, or not a video, photo or sound.");
@@ -123,11 +157,13 @@ pub fn probe(path: &Path) -> Result<Info, String> {
         };
     };
     let (mut w, mut h) = (v["width"].as_u64().unwrap_or(0) as u32, v["height"].as_u64().unwrap_or(0) as u32);
-    let turned = v["side_data_list"].as_array().is_some_and(|l| {
-        l.iter().any(|d| d["rotation"].as_f64().is_some_and(|r| (r.abs() / 90.0).round() as i64 % 2 == 1))
-    });
-    if turned {
+    if sideways(v) {
         std::mem::swap(&mut w, &mut h);
+    }
+    if PHOTO.contains(&ext.as_str())
+        && let Some((_, gw, gh)) = grid(path)
+    {
+        (w, h) = (gw, gh);
     }
     if w == 0 || h == 0 {
         return Err(bad());
@@ -229,7 +265,12 @@ impl Reader {
                 c.args(["-ss", &format!("{:.4}", (from - 0.002).max(0.0))]);
             }
         }
-        c.arg("-i").arg(&source.path).args(["-an", "-sn", "-dn", "-vf", &source.filters()]);
+        c.arg("-i").arg(&source.path).args(["-an", "-sn", "-dn"]);
+        let tiles = if source.media == Media::Photo { grid(&source.path) } else { None };
+        match tiles {
+            Some((n, ..)) => c.args(["-filter_complex", &format!("[0:g:{n}]{}[out]", source.filters()), "-map", "[out]"]),
+            None => c.args(["-vf", &source.filters()]),
+        };
         if source.media == Media::Photo {
             c.args(["-frames:v", "1"]);
         }

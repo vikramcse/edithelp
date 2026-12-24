@@ -816,6 +816,18 @@ impl Ed {
         self.seek((t - 0.4).max(0.0));
     }
 
+    /// Whether every clip that has sound is muted. None when no clip has any.
+    pub fn all_muted(&self) -> Option<bool> {
+        let mut with_sound = self.project.clips.iter().filter(|c| c.has_audio).peekable();
+        with_sound.peek()?;
+        Some(with_sound.all(|c| c.mute))
+    }
+    /// Silences the clips' own sound, or brings it back. Music, voice and added sounds stay.
+    pub fn mute_all(&mut self) {
+        let Some(on) = self.all_muted().map(|m| !m) else { return };
+        self.edit(None, |p| for c in p.clips.iter_mut().filter(|c| c.has_audio) { c.mute = on });
+    }
+
     pub fn freeze(&mut self) {
         let t = self.player.time();
         let Some((i, into)) = self.project.clip_at(t) else { self.need_video(); return };

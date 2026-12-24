@@ -86,6 +86,9 @@ fn sounds(k: &Kit, s: &Ed) -> El {
         .child(button(k, &icons::MIC, "Record your voice", ButtonVariant::Submit).on_press(Ed::record).build(k).w_full().key("record"))
         .child(TextInput::new(&s.search).label("Find a sound").placeholder("Try laugh, whoosh or fail").leading_icon(&icons::SEARCH).width(Some(IN)).on_edit(|s: &mut Ed| &mut s.search).on_submit(|s: &mut Ed, _: &mut Tx| s.search_online()).build(k).key("search"));
     c = c.child(youtube(k, s, true));
+    if let Some(on) = s.all_muted() {
+        c = c.child(inspector::switch(k, "mute-all", "Mute all clips", "Only the music, voice and sounds you add are heard.", on, Ed::mute_all).pt(6.0));
+    }
     if q.is_empty() {
         for g in sfx::GROUPS {
             c = c.child(group(k, g));

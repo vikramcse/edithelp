@@ -110,6 +110,8 @@ pub struct Clip {
     pub to: f64,
     pub speed: f64,
     pub volume: f32,
+    /// Silent, whatever the volume says, so the old loudness comes back afterwards.
+    pub mute: bool,
     pub fit: Fit,
     /// Quarter turns clockwise.
     pub turn: u8,
@@ -131,6 +133,11 @@ pub struct Clip {
     pub behind: Behind,
 }
 
+impl Clip {
+    /// How loud its own sound is heard.
+    pub fn loudness(&self) -> f32 { if self.mute || !self.has_audio { 0.0 } else { self.volume } }
+}
+
 impl Default for Clip {
     fn default() -> Self {
         Clip {
@@ -147,6 +154,7 @@ impl Default for Clip {
             to: 0.0,
             speed: 1.0,
             volume: 1.0,
+            mute: false,
             fit: Fit::Fill,
             turn: 0,
             flip: false,

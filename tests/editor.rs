@@ -377,3 +377,30 @@ fn a_background_goes_and_comes_back_with_undo() {
     ui.frames(45);
     assert!(ui.p().clips[1].cut.as_ref().is_some_and(|m| m.path.is_file()));
 }
+
+#[test]
+fn clips_can_be_muted_one_at_a_time_or_all_together() {
+    let mut ui = Ui::editing("mute");
+    ui.drop(&["Holiday.mp4"]);
+    let ids: Vec<u64> = ui.p().clips.iter().filter(|c| c.has_audio).map(|c| c.id).collect();
+    assert_eq!(ids.len(), 2);
+    let muted = |ui: &Ui| ui.p().clips.iter().filter(|c| c.has_audio).map(|c| c.mute).collect::<Vec<_>>();
+    ui.rt.state.select(Some((Kind::Clip, ids[0])));
+    ui.rt.state.clip(None, false, |c| c.volume = 1.4);
+    ui.frames(3);
+    ui.click("mute");
+    assert_eq!(muted(&ui), [true, false]);
+    assert_eq!(ui.p().clips[0].loudness(), 0.0);
+    ui.click("mute");
+    assert_eq!(ui.p().clips[0].loudness(), 1.4, "the old loudness comes back");
+    ui.click("mute-every");
+    assert_eq!(muted(&ui), [true, true]);
+    ui.click("tab-Sounds");
+    ui.click("mute-all");
+    assert_eq!(muted(&ui), [false, false]);
+    ui.click("mute-all");
+    assert_eq!(muted(&ui), [true, true]);
+    ui.rt.state.undo();
+    assert_eq!(muted(&ui), [false, false], "one press of Undo is enough");
+    assert!(ui.p().clips.iter().all(|c| c.has_audio || !c.mute), "photos are left alone");
+}

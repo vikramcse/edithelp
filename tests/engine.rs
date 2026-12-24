@@ -213,3 +213,39 @@ fn a_new_background_goes_behind_the_person_and_nothing_glows() {
     p.clips[0].flip = true;
     assert!(near(look(&p, 180, 320), red) && near(look(&p, 20, 20), [0, 0, 0]));
 }
+
+#[test]
+fn iphone_photos_made_of_tiles_are_joined_up_and_the_right_way_up() {
+    // A made-up photo: red and green above, blue and yellow below. 1200 x 900, in 512 x 512 tiles.
+    let bytes = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/files/iphone.heic")).unwrap();
+    let (r, g, b, y) = ([0xd0u8, 0x20, 0x20], [0x20, 0xb0, 0x40], [0x20, 0x40, 0xc0], [0xe0, 0xc0, 0x20]);
+    let turn = bytes.windows(4).position(|w| w == b"irot").unwrap() + 4;
+    // How the phone was held is one number in the file: quarter turns to the left.
+    for (held, size, corners) in [(0u8, (1200, 900), [r, g, b, y]), (1, (900, 1200), [g, y, r, b]), (3, (900, 1200), [b, r, y, g])] {
+        let mut bytes = bytes.clone();
+        bytes[turn] = held;
+        let path = DIR.join(format!("held-{held}.HEIC"));
+        std::fs::write(&path, bytes).unwrap();
+        let i = media::probe(&path).unwrap();
+        assert_eq!((i.media, i.width, i.height), (Some(Media::Photo), size.0, size.1), "held {held}");
+        let source = Source { path: path.clone(), media: Media::Photo, turn: 0, flip: false, hdr: false, speed: 1.0, w: 120, h: 120 };
+        let f = media::Readers::default().get(1, &source, 0.0);
+        for (at, want) in [(30, 30), (90, 30), (30, 90), (90, 90)].into_iter().zip(corners) {
+            let got = f.at(at.0, at.1);
+            assert!(want.iter().zip(got).all(|(a, b)| a.abs_diff(b) < 24), "held {held}, at {at:?}: {got:?}, not {want:?}");
+        }
+        assert_eq!(media::thumbnails(&path, Media::Photo, 0.0, 60, 1, false, 1.0).len(), 1);
+    }
+}
+
+#[test]
+fn a_muted_clip_is_silent_but_the_music_is_not() {
+    let mut p = Project::new("t", Shape::Tall);
+    clip(&mut p, "talk.mp4");
+    let loud = |p: &Project| edithelp::audio::Shelf::default().mix(p, true).iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    assert!(loud(&p) > 0.1);
+    p.clips[0].mute = true;
+    assert_eq!(loud(&p), 0.0);
+    p.sounds.push(Sound { id: 9, source: "builtin:Boing".into(), len: 0.5, source_len: 0.5, volume: 1.0, ..Default::default() });
+    assert!(loud(&p) > 0.1);
+}

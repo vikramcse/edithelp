@@ -157,13 +157,13 @@ fn clip(k: &Kit, s: &Ed, c: &Clip, i: usize, w: f32) -> El {
             e = e.child(el().absolute(n as f32 * tile, 0.0).size(tile, CLIPS).pixels_fit(&strip[f.min(strip.len() - 1)], rune::SurfaceFit::Fill).inert());
         }
     }
-    if c.has_audio && c.volume > 0.0 {
+    if c.loudness() > 0.0 {
         e = e.child(bars(s, &c.path.to_string_lossy(), c.from / c.source_len.max(0.01), c.to / c.source_len.max(0.01), w, 18.0, c.volume, Color::srgb(0xFF_FFFF).alpha(0.9)).absolute(0.0, CLIPS - 18.0).fill(Color::srgb(0).alpha(0.38)));
     }
     if w > 46.0 {
         let mut tag = String::new();
         if (c.speed - 1.0).abs() > 0.01 { tag = format!("{}×", c.speed); }
-        if c.volume < 0.005 && c.has_audio { tag = format!("{tag} silent").trim().to_owned(); }
+        if c.loudness() < 0.005 && c.has_audio { tag = format!("{tag} silent").trim().to_owned(); }
         if !tag.is_empty() { e = e.child(el().absolute(12.0, 5.0).px(6.0).h(18.0).center().radius(5.0).fill(Color::srgb(0).alpha(0.6)).child(text(tag).font(k.ty.small_medium).color(Color::srgb(0xFF_FFFF))).inert()); }
     }
     if !c.transition.is_empty() { e = e.child(el().absolute(0.0, 0.0).size((c.transition_len.min(c.len()) as f32 * s.zoom).min(w), CLIPS).fill(Color::srgb(0xFF_FFFF).alpha(0.45)).inert()); }

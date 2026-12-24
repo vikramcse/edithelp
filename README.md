@@ -23,6 +23,7 @@ A simple video editor for Reels, TikTok, Shorts and YouTube, on Mac and Windows.
 - Record your voice while the video plays.
 - 46 built-in sounds and tunes, and a search for more online.
 - Music gets quieter by itself when somebody talks.
+- Mute one clip, or all of them at once, and keep only the music and sounds you added.
 
 **Backgrounds**
 - Remove what is behind a person without a green screen, and put a blur, a colour or a photo there. It runs on your computer; nothing is uploaded.
