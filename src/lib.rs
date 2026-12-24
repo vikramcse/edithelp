@@ -38,7 +38,7 @@ pub fn spec() -> rune::AppSpec<Ed> {
                 }
             }
             if s.restless() {
-                tx.wake_after(std::time::Duration::from_millis(if s.player.playing() { 33 } else { 150 }));
+                tx.wake_after(std::time::Duration::from_millis(if s.player.playing() || s.tube.playing() { 33 } else { 150 }));
             }
             changed
         }),

@@ -19,6 +19,10 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, OnceLock};
 
+#[path = "picker.rs"]
+mod picker;
+pub use picker::{Pick, Tube};
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab { #[default] Add, Sounds, Words, Stickers, Moments, Effects }
 
@@ -52,22 +56,12 @@ pub enum Done {
     Cut { no: u64, id: u64, of: PathBuf, result: Result<Mask, String> },
     Behind(u64, PathBuf, Result<media::Info, String>),
     Tube(u64, Result<youtube::Video, String>),
+    /// Small pictures of a YouTube video, and the seconds between them.
+    Pictures(String, f64, Vec<Frame>),
+    /// Whether a YouTube video can be watched here.
+    Watchable(String, bool),
     Heard(Samples),
     Tubed { no: u64, video: youtube::Video, sound: bool, result: Result<(PathBuf, media::Info), String> },
-}
-
-/// The "From YouTube" box.
-pub struct Tube {
-    pub open: bool,
-    pub link: TextEdit,
-    pub from: TextEdit,
-    pub to: TextEdit,
-    pub video: Option<youtube::Video>,
-    pub error: Option<String>,
-    /// What is happening right now, in words.
-    pub working: Option<&'static str>,
-    stop: Arc<AtomicBool>,
-    no: u64,
 }
 
 /// Background removal that is running now.
@@ -232,7 +226,7 @@ impl Ed {
             sel: None, tab: Tab::Add, fx_tab: FxTab::Effects, zoom: 60.0, name: TextEdit::new(""), words: TextEdit::new(""),
             search: TextEdit::new(""), captions: TextEdit::new(""), key: TextEdit::new(""), show_captions: false, online: None, searching: false,
             search_no: 0, fetching: HashSet::new(), favourites: favourites::load(&data),
-            tube: Tube { open: false, link: TextEdit::new(""), from: TextEdit::new(""), to: TextEdit::new(""), video: None, error: None, working: None, stop: Arc::default(), no: 0 },
+            tube: Tube::default(),
             strips: HashMap::new(), bars: HashMap::new(), samples: HashMap::new(), samples_of: None,
             recents: Vec::new(), listed: PAGE, saved: 0, deleting: None, updates: None, newer: None, take: None, cutting: None, cut_no: 0, drag: None, drop_over: false, note: None, note_until: 0.0, clock: 0.0, saving: None, quality: Quality::Best,
             progress: Arc::default(), stop: Arc::default(), busy: 0, freesound: String::new(), dirty_since: None, seen_time: 0.0,
@@ -279,6 +273,7 @@ impl Ed {
             changed = true;
         }
         self.rename();
+        changed |= self.tube_tick();
         let t = self.player.time();
         if (t - self.seen_time).abs() > 1e-6 { self.seen_time = t; changed = true; }
         if self.note.is_some() && now > self.note_until { self.note = None; changed = true; }
@@ -295,7 +290,7 @@ impl Ed {
 
     /// Whether frames are needed even if nobody touches anything.
     pub fn restless(&self) -> bool {
-        self.player.playing() || self.saving == Some(Saving::Working) || self.note.is_some() || self.dirty_since.is_some() || self.player.trying() || self.take.is_some() || self.cutting.is_some()
+        self.player.playing() || self.saving == Some(Saving::Working) || self.note.is_some() || self.dirty_since.is_some() || self.player.trying() || self.take.is_some() || self.cutting.is_some() || self.tube.restless()
     }
 
     /// Start again as the new version. Everything is saved first.
@@ -730,51 +725,6 @@ impl Ed {
 
     // ---- YouTube ----
 
-    pub fn tube_look(&mut self) {
-        if self.tube.working.is_some() { return; }
-        self.tube.video = None;
-        self.tube.error = None;
-        let Some((id, from)) = youtube::link(&self.tube.link.text) else {
-            self.tube.error = Some("That isn't a link to a YouTube video. In YouTube, press Share, then Copy link, and paste it here.".into());
-            return;
-        };
-        self.tube.from = TextEdit::new(&minutes(from));
-        let tools = self.data.join("tools");
-        self.tube.working = Some(if youtube::ready(&tools) { "Finding the video…" } else { "Getting ready for YouTube. This happens once and takes a minute or two…" });
-        let (no, stop) = self.tube_job();
-        self.job(move || Done::Tube(no, youtube::look(&tools, &id, &stop)));
-    }
-    fn tube_job(&mut self) -> (u64, Arc<AtomicBool>) {
-        self.tube.no += 1;
-        self.tube.stop = Arc::default();
-        (self.tube.no, self.tube.stop.clone())
-    }
-    /// Bring in the chosen part: the clip, or only its sound.
-    pub fn tube_get(&mut self, sound: bool) {
-        if self.tube.working.is_some() || (sound && self.need_video()) { return; }
-        let Some(v) = self.tube.video.clone() else { return };
-        let (from, to) = (youtube::seconds(&self.tube.from.text), youtube::seconds(&self.tube.to.text).map(|t| t.min(v.secs)));
-        self.tube.error = match (from, to) {
-            (Some(a), Some(b)) if b - a < 0.2 => Some("The end has to come after the start.".into()),
-            (Some(a), Some(b)) if b - a > youtube::LONGEST => Some("Pick 10 minutes or less.".into()),
-            (Some(_), Some(_)) => None,
-            _ => Some("Write the times like 0:10 and 0:25.".into()),
-        };
-        let (Some(from), Some(to), None) = (from, to, &self.tube.error) else { return };
-        self.tube.working = Some(if sound { "Getting the sound…" } else { "Getting the clip. Long ones take a few minutes…" });
-        let (no, stop) = self.tube_job();
-        let (tools, folder) = (self.data.join("tools"), self.data.join("youtube"));
-        self.job(move || {
-            let result = youtube::fetch(&tools, &folder, &v, from, to, sound, &stop).and_then(|p| media::probe(&p).map(|i| (p, i)));
-            Done::Tubed { no, video: v, sound, result }
-        });
-    }
-    pub fn tube_stop(&mut self) {
-        self.tube.stop.store(true, Ordering::Relaxed);
-        self.tube.no += 1;
-        self.tube.working = None;
-    }
-
     // ---- favourites ----
 
     /// The selected clip or sound, as it would be kept.
@@ -1062,28 +1012,20 @@ impl Ed {
             },
             Done::Heard(s) => { self.player.pause(); self.player.try_sound(Some(s)); }
             Done::Captions(text, parts) => self.captioned(&text, &parts),
-            Done::Tube(no, r) => if no == self.tube.no {
-                self.tube.working = None;
-                match r {
-                    Err(e) => self.tube.error = Some(e),
-                    Ok(v) => {
-                        let from = youtube::seconds(&self.tube.from.text).filter(|t| *t < v.secs - 0.5).unwrap_or(0.0);
-                        self.tube.from = TextEdit::new(&minutes(from));
-                        self.tube.to = TextEdit::new(&minutes(if v.secs - from < 60.0 { v.secs } else { from + 15.0 }));
-                        self.tube.video = Some(v);
-                    }
-                }
-            },
-            Done::Tubed { no, video, sound, result } => if no == self.tube.no {
-                self.tube.working = None;
+            Done::Tube(no, r) => self.tube_found(no, r),
+            Done::Pictures(id, every, all) => self.tube_pictures(&id, every, all),
+            Done::Watchable(id, yes) => self.tube_watchable(&id, yes),
+            Done::Tubed { no, video, sound, result } => if self.tube_answer(no) {
                 match result {
                     Err(e) => self.tube.error = Some(e),
                     Ok((path, i)) if sound => {
+                        self.tube.pick = None;
                         let kind = if i.len > 20.0 { SoundKind::Music } else { SoundKind::Effect };
                         self.add_sound(video.title.clone(), path.to_string_lossy().into_owned(), kind, i.len, video.credit());
                         self.say("Sound added. Drag it where you want it.");
                     }
                     Ok((path, i)) => {
+                        self.tube.pick = None;
                         self.imported(vec![(path, Ok(i))], None, false);
                         if let Some((Kind::Clip, id)) = self.sel && let Some(c) = self.project.clips.iter_mut().find(|c| c.id == id) { c.credit = video.credit(); }
                         self.say("Clip added at the end. Press the star to keep it for other videos too.");
@@ -1300,12 +1242,6 @@ impl Ed {
 }
 
 pub fn plural(n: usize, what: &str) -> String { if n == 1 { format!("1 {what}") } else { format!("{n} {what}s") } }
-
-/// `1:05`, or `1:05.2` when it isn't a whole second.
-fn minutes(t: f64) -> String {
-    let c = clock(t);
-    c.strip_suffix(".0").map_or(c.clone(), str::to_owned)
-}
 
 /// `1:05.2`
 pub fn clock(t: f64) -> String {

@@ -3,6 +3,7 @@
 mod drawer;
 mod icons;
 mod inspector;
+mod picker;
 pub mod theme;
 mod timeline;
 
@@ -53,8 +54,10 @@ pub fn choose_files(tx: &mut Tx, overlay: bool) {
 pub fn view(s: &Ed, cx: &mut Cx<Ed>) -> El {
     let k = kit();
     let mut layer = Vec::new();
-    let _ = cx;
-    let body = if s.home { home(&k, s) } else { editor(&k, s) };
+    // The Mac draws its three window buttons over the top bar.
+    let buttons = cx.titlebar_inset();
+    let body = if s.home { home(&k, s) } else { editor(&k, s, buttons) };
+    if s.tube.pick.is_some() { picker::picker(&k, s, cx.window_size(), &mut layer); }
     if let Some(v) = &s.saving { saving(&k, s, v, &mut layer); }
     if let Some(t) = &s.take { recording(&k, s, t, &mut layer); }
     if let Some((_, name)) = &s.deleting { deleting(&k, name, &mut layer); }
@@ -128,9 +131,9 @@ fn deleting(k: &Kit, name: &str, layer: &mut Vec<El>) {
 
 // ---- editor ----
 
-fn editor(k: &Kit, s: &Ed) -> El {
+fn editor(k: &Kit, s: &Ed, buttons: f32) -> El {
     col().w_full().h_full().fill(k.c.page)
-        .child(top(k, s))
+        .child(top(k, s, buttons))
         .child(row().w_full().grow(1.0).min_h(0.0)
             .child(rail(k, s))
             .child(drawer::drawer(k, s))
@@ -142,10 +145,10 @@ fn editor(k: &Kit, s: &Ed) -> El {
         .on_drop_hover(|s: &mut Ed, over, _: &mut Tx| s.drop_over = over)
 }
 
-fn top(k: &Kit, s: &Ed) -> El {
+fn top(k: &Kit, s: &Ed, buttons: f32) -> El {
     let shapes = [Shape::Tall, Shape::Wide, Shape::Square];
     let at = shapes.iter().position(|x| *x == s.project.shape);
-    row().key("top").w_full().h(58.0).px(14.0).gap(10.0).items_center().fill(k.c.layer_01).border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_muted)
+    row().key("top").w_full().h(58.0).pr(14.0).pl(if buttons > 0.0 { buttons + 12.0 } else { 14.0 }).gap(10.0).items_center().fill(k.c.layer_01).border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_muted)
         .child(tool(k, &icons::HOME, "All my videos", true, Ed::go_home))
         .child(TextInput::new(&s.name).label("Name of this video").width(Some(210.0)).on_edit(|s: &mut Ed| &mut s.name).build(k).key("name"))
         .child(tool(k, &icons::UNDO, "Undo", s.history.can_undo(), Ed::undo))
@@ -315,6 +318,7 @@ pub fn on_key(s: &mut Ed, e: &KeyEvent, _: &mut Tx) -> bool {
         }
         return true;
     }
+    if s.tube.pick.is_some() { return picker::key(s, e); }
     let cmd = |c| e.is_command(c);
     if cmd('z') { if e.mods.shift { s.redo() } else { s.undo() } }
     else if cmd('y') { s.redo() }

@@ -259,11 +259,13 @@ fn a_clip_and_a_sound_come_in_from_a_youtube_link() {
     for c in "https://youtu.be/abcdefghijk?t=12".chars() { ui.key(Key::Text(c.to_string())); }
     ui.click("tube-find");
     assert_eq!(ui.rt.state.tube.error, None);
-    assert_eq!((ui.rt.state.tube.from.text.as_str(), ui.rt.state.tube.to.text.as_str()), ("0:12", "0:27"));
+    assert_eq!((ui.rt.state.tube.from, ui.rt.state.tube.to), (12.0, 27.0));
     ui.click("tube-clip");
     assert_eq!(ui.p().clips.len(), 3, "{:?}", ui.rt.state.tube.error);
     assert!(ui.p().clips[2].name().starts_with("Cat 100 funny"));
+    assert!(ui.rt.state.tube.pick.is_none(), "the window closes by itself");
     ui.click("tab-Sounds");
+    ui.click("tube-again-part");
     ui.click("tube-sound");
     assert_eq!(ui.p().sounds.len(), 1, "{:?}", ui.rt.state.tube.error);
     assert_eq!(edithelp::export::credits(ui.p()), "\"Cat: 100% funny\" by Cat Person, CC BY, https://youtu.be/abcdefghijk");
@@ -282,11 +284,80 @@ fn mistakes_with_youtube_links_are_explained() {
     ui.rt.state.tube.link = rune::TextEdit::new("https://youtu.be/abcdefghijk");
     ui.rt.state.tube_look();
     assert!(!ui.rt.state.tube.video.as_ref().unwrap().free);
-    ui.rt.state.tube.from = rune::TextEdit::new("0:30");
-    ui.rt.state.tube.to = rune::TextEdit::new("0:20");
-    ui.rt.state.tube_get(false);
-    assert!(ui.rt.state.tube.error.as_ref().unwrap().contains("after the start"));
+}
+
+/// A film to choose from, as if YouTube had answered. Its light copy is a file here.
+fn watching(name: &str) -> Ui {
+    let mut ui = Ui::editing(name);
+    let film = DIR.join(format!("{name}.mp4"));
+    assert!(ffmpeg().args(["-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=10:d=200", "-f", "lavfi", "-i", "sine=d=200", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"]).arg(&film).status().unwrap().success());
+    ui.rt.state.tube.to = 15.0;
+    ui.rt.state.tube_show(edithelp::youtube::Video { id: "abcdefghijk".into(), title: "Film".into(), secs: 200.0, aspect: 16.0 / 9.0, stream: Some(film.to_string_lossy().into_owned()), ..Default::default() });
+    ui.frames(3);
+    ui
+}
+
+#[test]
+fn a_part_of_a_youtube_video_is_chosen_by_looking() {
+    let mut ui = watching("choose");
+    let part = |ui: &Ui| (ui.rt.state.tube.from, ui.rt.state.tube.to);
+    let at = |ui: &Ui| ui.rt.state.tube.pick.as_ref().unwrap().at;
+    assert_eq!(ui.rt.state.tube.pictures.len(), 24, "with no sheets, pictures come from the light copy");
+    assert!(ui.rt.state.tube.pick.as_ref().unwrap().picture().is_some(), "it can be watched");
+
+    // The middle of the whole video: the part goes there and keeps its length.
+    ui.click("tube-all");
+    let (a, b) = part(&ui);
+    assert!((a - 100.0).abs() < 1.0 && (b - a - 15.0).abs() < 1e-6, "{a} {b}");
+    assert!((at(&ui) - a).abs() < 1e-6);
+
+    // Pulling an end changes only that end, and shows the moment being cut at.
+    ui.drag("tube-right", 60.0, 0.0);
+    let (a2, b2) = part(&ui);
+    assert!(a2 == a && b2 > b + 1.0 && (at(&ui) - b2).abs() < 1e-6, "{a2} {b2}");
+    ui.drag("tube-left", -4000.0, 0.0);
+    let (a3, b3) = part(&ui);
+    assert!(b3 == b2 && a3 < a && a3 >= 0.0, "{a3} {b3}");
+    ui.drag("tube-left", 4000.0, 0.0);
+    assert!((part(&ui).1 - part(&ui).0 - 0.5).abs() < 1e-6, "never shorter than half a second");
+
+    // Marking while watching.
+    ui.rt.state.tube_seek(150.0);
+    ui.click("tube-start");
+    assert_eq!(part(&ui), (150.0, 165.0), "an end before the start moves along");
+    ui.key(Key::Right);
+    ui.key(Key::Right);
+    ui.click("tube-end");
+    assert_eq!(part(&ui), (150.0, 152.0));
+
+    ui.click("tube-play");
+    assert!(ui.rt.state.tube.playing());
+    ui.key(Key::Text(" ".into()));
+    assert!(!ui.rt.state.tube.playing() && !ui.rt.state.player.playing(), "space is for this window, not the video behind it");
+    ui.key(Key::Escape);
+    assert!(ui.rt.state.tube.pick.is_none());
     assert_eq!(ui.p().clips.len(), 2);
+}
+
+#[test]
+fn without_anything_to_watch_a_part_can_still_be_chosen() {
+    let mut ui = Ui::editing("blind");
+    ui.rt.state.tube.to = 15.0;
+    ui.rt.state.tube_show(edithelp::youtube::Video { id: "abcdefghijk".into(), title: "Film".into(), secs: 3000.0, aspect: 1.0, ..Default::default() });
+    ui.frames(3);
+    assert!(ui.rt.find("tube-play").is_none() && ui.rt.find("tube-clip").is_some());
+    ui.drag("tube-right", 100.0, 0.0);
+    assert!(ui.rt.state.tube.to > 16.0);
+}
+
+/// The Mac draws its close, minimise and zoom buttons over the app.
+#[cfg(target_os = "macos")]
+#[test]
+fn nothing_hides_under_the_mac_window_buttons() {
+    let ui = Ui::editing("buttons");
+    let edge = rune::Chrome::DEFAULT.titlebar_inset();
+    let (x, _) = ui.rt.find("tool-All my videos").unwrap();
+    assert!(edge > 50.0 && x - 18.0 > edge, "{x} {edge}");
 }
 
 #[test]

@@ -30,7 +30,7 @@ A simple video editor for Reels, TikTok, Shorts and YouTube, on Mac and Windows.
 - Green screen clips work too.
 
 **Finish**
-- Bring in a clip, or only its sound, from a YouTube link. Use videos you have permission to use.
+- Bring in a clip, or only its sound, from a YouTube link. Watch the video in the app and drag the ends of the part you want. Use videos you have permission to use.
 - Save a clip or a sound as a favourite, and use it again in your next video.
 - Save in best quality or as a small file for WhatsApp, with the credits written for you.
 - New versions download by themselves. Press "Restart to update" when it suits you.
@@ -112,6 +112,7 @@ Releases are signed with the key in `~/.edithelp-release/signing-key`. Keep a co
 | `src/record.rs` | Recording a voice |
 | `src/cutout.rs` | Finding people, to remove what is behind them |
 | `src/favourites.rs` | Clips and sounds kept for other videos |
+| `src/picker.rs`, `src/ui/picker.rs` | Watching a YouTube video and choosing a part of it |
 | `src/update.rs` | New versions |
 
 The model that finds people is credited in `assets/models/CREDITS.md`. Sound credits are in `assets/sounds/CREDITS.md`. Font licences are in `assets/fonts/`.

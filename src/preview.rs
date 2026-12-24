@@ -33,6 +33,9 @@ struct Shared {
     muted: AtomicBool,
     boxes: Mutex<Vec<(u64, [f32; 4])>>,
     mixing: AtomicBool,
+    /// The last edit or jump that has been drawn, and that has its sound.
+    drawn: AtomicU64,
+    mixed: AtomicU64,
 }
 
 pub struct Player {
@@ -139,6 +142,10 @@ impl Player {
     pub fn boxes(&self) -> Vec<(u64, [f32; 4])> {
         lock(&self.shared.boxes).clone()
     }
+    /// The picture is of the moment asked for, not one from before.
+    pub fn fresh(&self) -> bool { !self.live || self.shared.drawn.load(Ordering::Acquire) == self.shared.version.load(Ordering::Acquire) }
+    /// The sound is ready to play.
+    pub fn ready(&self) -> bool { !self.live || self.shared.mixed.load(Ordering::Acquire) == self.shared.version.load(Ordering::Acquire) }
     pub fn mixing(&self) -> bool {
         self.shared.mixing.load(Ordering::Relaxed)
     }
@@ -212,6 +219,7 @@ fn draw_loop(s: &Shared, pixels: &Pixels) {
         let f: Frame = r.frame(&p, frame as f64 / crate::project::FPS);
         *lock(&s.boxes) = r.boxes().to_vec();
         pixels.replace(f.w as u32, f.h as u32, f.data);
+        s.drawn.store(version, Ordering::Release);
         drawn = (version, frame);
     }
 }
@@ -226,11 +234,12 @@ fn mix_loop(s: &Shared) {
         seen = version;
         let p = lock(&s.project).clone();
         // Words and colours don't change the sound.
-        if done.as_ref().is_some_and(|d| d.clips == p.clips && d.sounds == p.sounds) { continue; }
+        if done.as_ref().is_some_and(|d| d.clips == p.clips && d.sounds == p.sounds) { s.mixed.store(version, Ordering::Release); continue; }
         s.mixing.store(true, Ordering::Relaxed);
         let m = Arc::new(shelf.mix(&p, false));
         *lock(&s.sound) = m;
         s.mixing.store(false, Ordering::Relaxed);
+        s.mixed.store(version, Ordering::Release);
         done = Some(p);
     }
 }

@@ -27,7 +27,7 @@ pub fn drawer(k: &Kit, s: &Ed) -> El {
         .child(col().key(format!("drawer-{:?}-{:?}", s.tab, s.fx_tab)).w_full().grow(1.0).min_h(0.0).scroll(rune::ScrollSpec::default()).px(16.0).py(16.0).gap(12.0).child(body))
 }
 
-/// Paste a link, choose the part, and take the clip or only its sound.
+/// Paste a link. Choosing the part happens in a window of its own.
 fn youtube(k: &Kit, s: &Ed, sound_first: bool) -> El {
     let t = &s.tube;
     if !t.open {
@@ -46,16 +46,9 @@ fn youtube(k: &Kit, s: &Ed, sound_first: bool) -> El {
     let Some(v) = &t.video else {
         return c.child(Button::new("Find it").control_size(ControlSize::Large).variant(ButtonVariant::Submit).on_press(Ed::tube_look).build(k).w_full().key("tube-find"));
     };
-    let time = |name: &'static str, key: &'static str, v: &rune::TextEdit, f: fn(&mut Ed) -> &mut rune::TextEdit| col().gap(4.0).child(text(name).font(k.ty.small).color(k.c.text_muted))
-        .child(TextInput::new(v).label(name).placeholder("0:10").width(Some((IN2 - 10.0) / 2.0)).on_edit(f).build(k).key(key));
-    let clip = button(k, &icons::PLUS, "Add the clip", if sound_first { ButtonVariant::Outline } else { ButtonVariant::Submit }).on_press(|s: &mut Ed| s.tube_get(false)).build(k).w_full().key("tube-clip");
-    let sound = button(k, &icons::SOUND, "Add only the sound", if sound_first { ButtonVariant::Submit } else { ButtonVariant::Outline }).on_press(|s: &mut Ed| s.tube_get(true)).build(k).w_full().key("tube-sound");
-    c = c.child(col().gap(2.0).child(text(v.title.clone()).font(k.ty.ui_medium).color(k.c.text_base).wrap().max_lines(2).w(IN2)).child(small(format!("{} · {} long", v.by, clock(v.secs).split('.').next().unwrap_or_default()))))
-        .child(row().gap(10.0).child(time("Start", "tube-from", &t.from, |s| &mut s.tube.from)).child(time("End", "tube-to", &t.to, |s| &mut s.tube.to)));
-    let (a, b) = if sound_first { (sound, clip) } else { (clip, sound) };
-    c.child(a).child(b)
-        .child(small(if v.free { format!("Free to use if you thank {}. The words to paste are shown when you save.", v.by) } else { format!("This belongs to {}. YouTube or Instagram may mute or block a video that uses it.", v.by) }))
-        .child(Button::new("Use another link").variant(ButtonVariant::Ghost).on_press(|s: &mut Ed| { s.tube.video = None; s.tube.error = None; s.tube.link = rune::TextEdit::new(""); }).build(k).key("tube-again"))
+    c.child(col().gap(2.0).child(text(v.title.clone()).font(k.ty.ui_medium).color(k.c.text_base).wrap().max_lines(2).w(IN2)).child(small(format!("{} · {} long", v.by, clock(v.secs).split('.').next().unwrap_or_default()))))
+        .child(Button::new("Choose a part").control_size(ControlSize::Large).variant(ButtonVariant::Submit).on_press(Ed::tube_pick).build(k).w_full().key("tube-again-part"))
+        .child(Button::new("Use another link").variant(ButtonVariant::Ghost).on_press(|s: &mut Ed| { s.tube_forget(); s.tube.link = rune::TextEdit::new(""); }).build(k).key("tube-again"))
 }
 
 fn add(k: &Kit, s: &Ed) -> El {

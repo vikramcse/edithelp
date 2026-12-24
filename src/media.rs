@@ -75,6 +75,11 @@ pub fn ffmpeg() -> Command {
     c
 }
 
+/// A video watched straight from the internet: carry on after a hiccup, but don't wait forever.
+fn from_internet(c: &mut Command, path: &Path) {
+    if path.to_string_lossy().starts_with("https://") { c.args(["-rw_timeout", "15000000", "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "4"]); }
+}
+
 fn ffprobe() -> Command {
     static P: OnceLock<PathBuf> = OnceLock::new();
     quiet(P.get_or_init(|| find("ffprobe")))
@@ -137,7 +142,9 @@ fn sideways(v: &serde_json::Value) -> bool {
 pub fn probe(path: &Path) -> Result<Info, String> {
     let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let bad = || format!("\"{name}\" couldn't be opened. It may be damaged, or not a video, photo or sound.");
-    let out = ffprobe()
+    let mut c = ffprobe();
+    from_internet(&mut c, path);
+    let out = c
         .args(["-v", "error", "-show_streams", "-show_format", "-of", "json"])
         .arg(path)
         .output()
@@ -265,6 +272,7 @@ impl Reader {
                 c.args(["-ss", &format!("{:.4}", (from - 0.002).max(0.0))]);
             }
         }
+        from_internet(&mut c, &source.path);
         c.arg("-i").arg(&source.path).args(["-an", "-sn", "-dn"]);
         let tiles = if source.media == Media::Photo { grid(&source.path) } else { None };
         match tiles {
@@ -406,6 +414,7 @@ pub fn save_still(path: &Path, t: f64, hdr: bool, to: &Path) -> Result<(), Strin
 /// Sound as stereo floats at 48 kHz. Speed keeps the voice's pitch.
 pub fn decode_audio(path: &Path, from: f64, len: f64, speed: f64) -> Vec<f32> {
     let mut c = ffmpeg();
+    from_internet(&mut c, path);
     c.args(["-ss", &format!("{from:.4}"), "-t", &format!("{len:.4}")]).arg("-i").arg(path).args(["-vn", "-sn", "-dn"]);
     if (speed - 1.0).abs() > 1e-3 {
         // atempo covers 0.5 to 2 cleanly, so chain it for more.

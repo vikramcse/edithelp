@@ -6,5 +6,7 @@ fn main() {
     // The one build.rs puts in the program.
     #[cfg(windows)]
     rune::set_app_icon_resource(1);
-    rune::run(edithelp::spec());
+    // The Mac's window buttons sit in the middle of the top bar.
+    let frame = rune::Chrome { traffic_lights: Some((16.0, 22.0)), ..rune::Chrome::DEFAULT };
+    rune::App::new(edithelp::spec()).chrome(frame).run();
 }

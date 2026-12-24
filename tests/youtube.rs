@@ -13,6 +13,15 @@ fn a_clip_and_its_sound_really_arrive() {
     let (tools, clips, go) = (d.join("tools"), d.join("clips"), AtomicBool::new(false));
     let v = youtube::look(&tools, "aqz-KE-bpKQ", &go).unwrap();
     assert!(youtube::ready(&tools) && v.free && v.by == "Blender" && v.secs > 600.0, "{v:?}");
+    // What the window for choosing a part shows: pictures of all of it, and a light copy to watch.
+    let (every, all) = youtube::pictures(&v, &clips);
+    assert!((every * all.len() as f64 - v.secs).abs() < every * 2.0 && all.len() > 60, "{every} {}", all.len());
+    assert!(all[all.len() / 2].data.chunks(4).any(|p| p[0] != 40), "a real picture");
+    let light = PathBuf::from(v.stream.clone().unwrap());
+    let i = media::probe(&light).unwrap();
+    assert!(i.has_audio && i.height <= 480 && (i.len - v.secs).abs() < 2.0, "{i:?}");
+    assert!(media::decode_audio(&light, 300.0, 2.0, 1.0).len() > 180_000);
+
     let (clip, sound) = std::thread::scope(|s| {
         let a = s.spawn(|| youtube::fetch(&tools, &clips, &v, 60.0, 66.0, false, &go));
         let b = s.spawn(|| youtube::fetch(&tools, &clips, &v, 60.0, 64.0, true, &go));

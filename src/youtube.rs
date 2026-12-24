@@ -1,8 +1,9 @@
 //! Bringing in a piece of a YouTube video, or only its sound. The work is done by yt-dlp, which is
 //! fetched from its makers the first time and kept up to date, because YouTube changes often.
 
-use crate::media::{installed, quiet};
+use crate::media::{self, Frame, ffmpeg, installed, quiet};
 use crate::online::curl;
+use crate::project::Media;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::io::Read;
@@ -19,6 +20,22 @@ pub struct Video {
     pub secs: f64,
     /// Its maker lets everyone reuse it if thanked.
     pub free: bool,
+    /// Width over height.
+    pub aspect: f64,
+    /// A light copy that can be watched without fetching it first. It works for a few hours.
+    pub stream: Option<String>,
+    pub sheets: Option<Sheets>,
+}
+
+/// Small pictures of the whole video, many to a sheet, as YouTube shows above its time bar.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sheets {
+    pub urls: Vec<String>,
+    /// The size of one picture, and how many there are across and down.
+    pub size: (usize, usize),
+    pub grid: (usize, usize),
+    /// Seconds from one picture to the next.
+    pub every: f64,
 }
 
 impl Video {
@@ -195,14 +212,83 @@ fn ask(dir: &Path, args: &[&str], id: &str, stop: &AtomicBool, longest: u64) -> 
 pub fn look(dir: &Path, id: &str, stop: &AtomicBool) -> Result<Video, String> {
     if !ready(dir) { set_up(dir)?; }
     if stop.load(Ordering::Relaxed) { return Err(STOPPED.into()); }
-    let out = ask(dir, &["--skip-download", "--print", "%(.{id,title,channel,duration,license,is_live})j"], id, stop, 90)?;
-    let v: Value = out.lines().find_map(|l| serde_json::from_str(l).ok()).ok_or(AGAIN)?;
+    let out = ask(dir, &["--skip-download", "--print", "%(.{id,title,channel,duration,license,is_live})j", "--print", "%(formats.:.{url,protocol,width,height,rows,columns,fps,vcodec,acodec,fragments})j"], id, stop, 90)?;
+    let mut lines = out.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok());
+    let v = lines.next().ok_or(AGAIN)?;
+    let kinds = lines.next().unwrap_or_default();
+    let (stream, sheets) = (stream(&kinds), sheets(&kinds));
+    let aspect = stream.as_ref().map(|s| s.1).or_else(|| sheets.as_ref().map(|s| s.size.0 as f64 / s.size.1 as f64)).unwrap_or(16.0 / 9.0).clamp(0.3, 3.0);
     if v["is_live"] == true { return Err("That video is live right now. Try again when it has finished.".into()); }
     let secs = v["duration"].as_f64().filter(|d| *d > 0.0).ok_or("That isn't a video that can be used.")?;
     Ok(Video {
         id: id.into(), title: v["title"].as_str().unwrap_or("YouTube video").into(), by: v["channel"].as_str().unwrap_or("somebody").into(), secs,
         free: v["license"].as_str().is_some_and(|l| l.contains("Creative Commons")),
+        aspect, stream: stream.map(|s| s.0), sheets,
     })
+}
+
+fn whole(v: &Value) -> usize { v.as_u64().unwrap_or(0) as usize }
+fn safe(v: &Value) -> Option<String> { v.as_str().filter(|u| u.starts_with("https://")).map(str::to_owned) }
+
+/// The best small copy with picture and sound in one, and its shape.
+fn stream(kinds: &Value) -> Option<(String, f64)> {
+    let has = |f: &Value, k: &str| f[k].as_str().is_some_and(|c| c != "none");
+    kinds.as_array()?.iter().filter(|f| f["protocol"] == "https" && has(f, "vcodec") && has(f, "acodec") && (100..=480).contains(&whole(&f["height"])) && whole(&f["width"]) > 0)
+        .max_by_key(|f| whole(&f["height"])).and_then(|f| Some((safe(&f["url"])?, whole(&f["width"]) as f64 / whole(&f["height"]) as f64)))
+}
+
+/// The sharpest sheets that aren't too many to fetch.
+fn sheets(kinds: &Value) -> Option<Sheets> {
+    kinds.as_array()?.iter().filter_map(|f| {
+        let urls: Vec<String> = f["fragments"].as_array()?.iter().map(|p| safe(&p["url"])).collect::<Option<_>>()?;
+        let s = Sheets { urls, size: (whole(&f["width"]), whole(&f["height"])), grid: (whole(&f["columns"]), whole(&f["rows"])), every: 1.0 / f["fps"].as_f64().filter(|v| *v > 0.0)? };
+        ((1..=30).contains(&s.urls.len()) && (20..=480).contains(&s.size.0) && (20..=480).contains(&s.size.1) && (1..=20).contains(&s.grid.0) && (1..=20).contains(&s.grid.1)).then_some(s)
+    }).max_by_key(|s| s.size.0 * s.size.1)
+}
+
+/// Small pictures of the whole video, and the seconds from one to the next. None at all if there
+/// is no way to get them.
+pub fn pictures(v: &Video, folder: &Path) -> (f64, Vec<Frame>) {
+    if let Some(s) = &v.sheets {
+        // One of its own each time, in case the same video is looked up again meanwhile.
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let work = folder.join(&v.id).join(format!("pictures-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+        let all = sheet_pictures(s, v.secs, &work);
+        let _ = std::fs::remove_dir_all(&work);
+        if let Some(all) = all { return (s.every, all); }
+    }
+    // Very old and very new videos have no sheets, so look into the light copy instead.
+    let n = ((v.secs / 2.0) as usize).clamp(6, 24);
+    let all = v.stream.as_ref().map(|s| media::thumbnails(Path::new(s), Media::Video, v.secs, 120, n, false, v.aspect)).filter(|a| a.len() == n);
+    (v.secs / n as f64, all.unwrap_or_default())
+}
+
+fn sheet_pictures(s: &Sheets, secs: f64, work: &Path) -> Option<Vec<Frame>> {
+    std::fs::create_dir_all(work).ok()?;
+    let mut c = curl();
+    c.args(["-f", "-Z"]);
+    let files: Vec<PathBuf> = (0..s.urls.len()).map(|i| work.join(format!("{i}"))).collect();
+    for (u, f) in s.urls.iter().zip(&files) { c.arg("-o").arg(f).arg(u); }
+    // One missing sheet leaves a gap, not a failure.
+    let _ = c.status();
+    let ((w, h), (across, down)) = (s.size, s.grid);
+    let (sw, sh) = (w * across, h * down);
+    // The last sheet is often smaller. Made up to full size, they can all be cut the same way.
+    let vf = format!("crop=w='min(iw,{sw})':h='min(ih,{sh})':x=0:y=0,pad={sw}:{sh}:0:0");
+    let mut all = Vec::new();
+    let mut found = false;
+    for f in &files {
+        let sheet = ffmpeg().arg("-i").arg(f).args(["-vf", &vf, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"]).output().ok().map(|o| o.stdout).filter(|d| d.len() == sw * sh * 4);
+        found |= sheet.is_some();
+        for i in 0..across * down {
+            let (x, y) = (i % across * w, i / across * h);
+            let mut one = Frame::filled(w, h, [40, 40, 44, 255]);
+            if let Some(d) = &sheet { for r in 0..h { let at = ((y + r) * sw + x) * 4; one.data[r * w * 4..(r + 1) * w * 4].copy_from_slice(&d[at..at + w * 4]); } }
+            all.push(one);
+        }
+    }
+    all.truncate(((secs / s.every).ceil() as usize).max(1));
+    found.then_some(all)
 }
 
 /// A name every system can store, and that yt-dlp won't read as a pattern.
@@ -258,6 +344,19 @@ mod tests {
     fn times_are_read_the_way_people_write_them() {
         assert_eq!(["1:05", "65", "1:02:03", "0:07.5", "1m5s"].map(seconds), [Some(65.0), Some(65.0), Some(3723.0), Some(7.5), Some(65.0)]);
         assert_eq!(["", "abc", "1:x", "-4", "5m3"].map(seconds), [None; 5]);
+    }
+
+    #[test]
+    fn the_light_copy_and_the_sharpest_pictures_are_chosen() {
+        let sheet = |w: u64, h: u64, n: usize| serde_json::json!({ "protocol": "mhtml", "vcodec": "none", "acodec": "none", "width": w, "height": h, "rows": 3, "columns": 4, "fps": 0.2, "fragments": vec![serde_json::json!({"url": "https://i.ytimg.com/a.jpg"}); n] });
+        let copy = |url: &str, w: u64, h: u64, a: &str| serde_json::json!({ "protocol": "https", "url": url, "vcodec": "avc1", "acodec": a, "width": w, "height": h, "fps": 30 });
+        let all = serde_json::json!([sheet(80, 45, 2), sheet(160, 90, 9), sheet(320, 180, 80), copy("https://a/18", 360, 640, "mp4a"), copy("https://a/17", 360, 270, "mp4a"), copy("https://a/134", 480, 360, "none"), copy("http://a/x", 480, 360, "mp4a")]);
+        assert_eq!(stream(&all), None, "the best one isn't a safe address");
+        let all = Value::Array(all.as_array().unwrap()[..6].to_vec());
+        assert_eq!(stream(&all).unwrap().0, "https://a/17");
+        let s = sheets(&all).unwrap();
+        assert_eq!((s.size, s.grid, s.urls.len(), s.every), ((160, 90), (4, 3), 9, 5.0));
+        assert!(stream(&Value::Null).is_none() && sheets(&Value::Null).is_none());
     }
 
     #[test]

@@ -34,9 +34,9 @@ pub const ALL: &[Scene] = &[
         demo(s, Shape::Tall);
         s.tube.open = true;
         s.tube.link = rune::TextEdit::new("https://youtu.be/aqz-KE-bpKQ");
-        s.tube.from = rune::TextEdit::new("1:00");
-        s.tube.to = rune::TextEdit::new("1:15");
-        s.tube.video = Some(crate::youtube::Video { id: "aqz-KE-bpKQ".into(), title: "Big Buck Bunny 60fps 4K - Official Blender Foundation Short Film".into(), by: "Blender".into(), secs: 635.0, free: true });
+        let film = s.project.clips[0].path.to_string_lossy().into_owned();
+        (s.tube.from, s.tube.to) = (1.2, 3.4);
+        s.tube_show(crate::youtube::Video { id: "aqz-KE-bpKQ".into(), title: "Easy mango cake at home".into(), by: "Blender".into(), secs: 5.0, free: true, aspect: 720.0 / 1280.0, stream: Some(film), sheets: None });
     }),
     ("saving", |s| { demo(s, Shape::Tall); s.start_save(); }),
     ("saved", |s| { demo(s, Shape::Tall); s.add_builtin("Sitcom laugh"); s.saving = Some(Saving::Done("/Movies/My first reel.mp4".into())); }),
