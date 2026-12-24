@@ -1,7 +1,6 @@
 name: build
 # Runs only when somebody presses "Run workflow" on GitHub's Actions page, or: gh workflow run build
-# Mac is tested and packaged on the Mac it is developed on, and here only when ticked: GitHub counts
-# Mac minutes ten times over for private projects.
+# Mac is tested and packaged on the Mac it is developed on, and here only when ticked.
 on:
   workflow_dispatch:
     inputs:

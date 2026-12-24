@@ -16,9 +16,9 @@ use rune_update::trust::{MacTeamPolicy, SignatureMode, TrustPolicy, WindowsPubli
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// Where finished versions are published. This one is public; the source code is not.
+/// Where finished versions are published. It has to be public, or the app can't read it.
 pub const OWNER: &str = "vikramcse";
-pub const REPO: &str = "edithelp-downloads";
+pub const REPO: &str = "edithelp";
 /// The public half of the signing key.
 const KEY: [u8; 32] = [99, 201, 24, 81, 214, 139, 183, 159, 176, 195, 70, 234, 179, 229, 41, 240, 79, 220, 135, 196, 64, 199, 89, 37, 54, 145, 13, 120, 134, 196, 172, 55];
 /// The Apple team that signs the Mac app.

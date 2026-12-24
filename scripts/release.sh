@@ -35,6 +35,6 @@ rune-update-sign manifest --app edithelp --artifact edithelp --channel stable --
 files=("$out/latest.json"); for f in "$out"/mac/*.{zip,dmg} "$out"/windows/*.{zip,exe}; do [ -f "$f" ] && files+=("$f"); done
 printf '%s\n' "${files[@]}"
 # Hidden until every file is there, so nobody gets half a release.
-gh release create "v$v" "${files[@]}" --repo "$repo" --title "Edithelp $v" --notes "$notes" --draft
+gh release create "v$v" "${files[@]}" --repo "$repo" --title "Edithelp $v" --notes "$notes" --target "$(git rev-parse HEAD)" --draft
 gh release edit "v$v" --repo "$repo" --draft=false --latest
 echo "Version $v is out: https://github.com/$repo/releases/latest"

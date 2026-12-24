@@ -2,7 +2,14 @@
 
 A simple video editor for Reels, TikTok, Shorts and YouTube, for macOS and Windows. Written in Rust with [Rune](https://github.com/anomalyco/rune).
 
-## Run it
+## Download it
+
+Get the newest version from [the releases page](https://github.com/vikramcse/edithelp/releases/latest). After that it updates itself.
+
+- **Mac** (Apple Silicon, macOS 13.4 or newer): the `.dmg` file. Open it and drag Edithelp into Applications. If macOS won't open it, go to System Settings, Privacy & Security, Open Anyway.
+- **Windows** (64-bit): the file ending in `setup.exe`. If Windows warns about it, choose More info, Run anyway.
+
+## Run it from the code
 
 The finished app brings its own FFmpeg. To run it from here, install FFmpeg first: `brew install ffmpeg` on a Mac, `winget install ffmpeg` on Windows.
 
@@ -35,7 +42,7 @@ rune bundle --format dmg       # or win-setup on Windows
 
 ## Send out a new version
 
-The app looks for new versions in the public GitHub repository named in `src/update.rs`, downloads them quietly, and shows "Restart to update". The source code stays private.
+The app looks for new versions in this repository's releases, downloads them quietly, and shows "Restart to update".
 
 1. Raise `version` in `Cargo.toml`, commit and push.
 2. Build it for Windows: on GitHub, Actions, build, Run workflow (or `gh workflow run build`). It never starts by itself. Wait for it to finish.
